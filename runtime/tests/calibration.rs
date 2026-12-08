@@ -1,3 +1,5 @@
+#![cfg(feature = "local-arm-discovery-and-commissioning")]
+
 //! Calibration files must describe a complete, usable set of physical motors.
 
 use hebbian_so101::{SO101_JOINT_NAMES, setup::MotorIds};

@@ -10,7 +10,9 @@ use crate::config::{FeetechConfig, FeetechMotor, ValidatedFeetechConfig};
 use crate::numeric;
 use crate::telemetry::{EnvironmentConfirmation, Feedback, Reconnection};
 
-use super::bus::{SerialBus, ServoBus, StateBlock};
+use super::bus::{ServoBus, StateBlock};
+#[cfg(feature = "os-serial-ports")]
+use super::serial::SerialBus;
 use super::units::{VelocityEstimator, describe_alarms, radians_to_steps, steps_to_radians};
 
 /// `Present_Load` counts 0.1 % of rated load.
@@ -88,6 +90,7 @@ pub struct Servos<B: ServoBus> {
     expect_torque: bool,
 }
 
+#[cfg(feature = "os-serial-ports")]
 impl Servos<SerialBus> {
     /// # Errors
     /// The configuration is invalid or the port cannot be opened.

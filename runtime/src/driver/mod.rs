@@ -6,12 +6,13 @@
 //! keeps tracking its last goal until power is lost or torque is turned off, so
 //! the arm holds if the executor dies.
 //!
-//! The bus sits behind [`ServoBus`] so the logic is tested against a fake;
-//! only [`SerialBus`] touches a serial port. Joint signs, offsets, limits and
+//! [`FeetechBus`] takes a serial transport supplied by its caller. Joint signs, offsets, limits and
 //! the gripper's endpoints are per arm; the caller supplies them from the
 //! profile and the arm's `LeRobot` calibration file.
 
 mod bus;
+#[cfg(feature = "os-serial-ports")]
+mod serial;
 mod servos;
 #[cfg(test)]
 #[allow(
@@ -23,7 +24,11 @@ mod servos;
 mod tests;
 mod units;
 
-pub(crate) use bus::{BAUD_RATE, open_serial};
-pub use bus::{BusTiming, SerialBus, ServoBus, StateBlock};
+pub use bus::{BusTiming, FeetechBus, ServoBus, StateBlock};
+pub use rustypot::SerialTransport;
+#[cfg(feature = "os-serial-ports")]
+pub use serial::SerialBus;
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
+pub(crate) use serial::{BAUD_RATE, open_serial};
 pub use servos::Servos;
 pub use units::{radians_to_steps, steps_to_radians};

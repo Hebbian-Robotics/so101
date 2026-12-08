@@ -3,14 +3,19 @@
 #![doc = include_str!("../README.md")]
 
 pub mod calibration;
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub mod commissioning;
 pub mod config;
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub mod discovery;
 pub mod driver;
 mod numeric;
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub mod registry;
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub mod servo_registers;
 pub mod settings;
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub mod setup;
 pub mod telemetry;
 

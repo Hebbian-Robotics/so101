@@ -1,3 +1,5 @@
+#![cfg(feature = "local-arm-discovery-and-commissioning")]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

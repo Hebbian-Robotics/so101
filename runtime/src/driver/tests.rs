@@ -28,7 +28,7 @@ fn motor(id: u8, sign: i32) -> FeetechMotor {
 
 fn config() -> FeetechConfig {
     FeetechConfig {
-        port: "unused".into(),
+        port: String::new(),
         joints: vec![motor(1, 1), motor(2, -1)],
         gripper: Some(FeetechGripper {
             motor: motor(3, 1),
