@@ -1,4 +1,4 @@
-#![cfg(feature = "host")]
+#![cfg(feature = "local-arm-discovery-and-commissioning")]
 
 //! Calibration files must describe a complete, usable set of physical motors.
 

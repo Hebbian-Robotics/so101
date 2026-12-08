@@ -1,23 +1,18 @@
 //! The serial bus: a register-level view of the servos, with retries and timing.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail, ensure};
 use hdrhistogram::Histogram;
+use rustypot::SerialTransport;
 use rustypot::bus::Bus;
 use rustypot::servo::feetech::sts3215::DEFINITION;
 
 use crate::telemetry::Reconnection;
 
-pub(crate) const BAUD_RATE: u32 = 1_000_000;
-/// Longer than a USB serial adapter's 16 ms latency timer, as `LeRobot` uses.
-/// A whole state reply is about 1 ms on the wire at 1 Mbaud (six motors, 16
-/// bytes each at 10 us a byte), so only the adapter's latency timer keeps this
-/// from being shorter. Shorten it only from the `BusTiming` histogram of the
-/// adapter in use.
-pub(super) const TIMEOUT: Duration = Duration::from_millis(50);
 /// A read whose reply is lost or corrupted is asked again this many times before
 /// the bus counts as failed; one dropped packet should not end a motion.
 pub(super) const READ_RETRIES: u32 = 1;
@@ -41,9 +36,7 @@ pub trait ServoBus {
     /// # Errors
     /// A servo did not take the torque change, after retries.
     fn set_torque(&mut self, ids: &[u8], enabled: bool) -> anyhow::Result<()>;
-    /// Get a lost bus back without blocking: the port is closed, and an attempt
-    /// to open it again by its configured path starts when none runs and the
-    /// last began [`RECONNECT_INTERVAL`] ago. Polled each cycle until restored.
+    /// Poll recovery of a lost bus without blocking the control loop.
     fn reconnect(&mut self) -> Reconnection;
 }
 
@@ -74,8 +67,7 @@ pub struct StateBlock {
     pub packet_status: u8,
 }
 
-/// How the bus has answered so far: what decides how short `TIMEOUT` can be.
-/// A good reply must arrive well inside it, or it is mistaken for a lost one.
+/// Bus timings and retry counts for choosing a transport timeout.
 pub struct BusTiming {
     /// Each answered attempt's round trip, in microseconds.
     pub answered_round_trip_microseconds: Histogram<u64>,
@@ -107,78 +99,57 @@ type RustypotResult<T> = Result<T, Box<dyn std::error::Error>>;
 /// How often the port of a lost bus is opened again.
 pub(super) const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
-/// An open serial port owned by rustypot's bus.
-pub(crate) fn open_serial(
-    path: &str,
-    timeout: Duration,
-) -> anyhow::Result<Box<dyn serialport::SerialPort>> {
-    serialport::new(path, BAUD_RATE)
-        .timeout(timeout)
-        .open()
-        .with_context(|| format!("Cannot open the Feetech bus {path}"))
-}
-
-struct Port {
-    bus: Bus,
-}
-
-impl Port {
-    /// Open the port by its configured path. Startup and every reconnection open
-    /// it here, so a reconnected bus is set up exactly as at startup.
-    fn open(path: &str, motor_ids: &[u8]) -> anyhow::Result<Self> {
-        let serial = open_serial(path, TIMEOUT)?;
-        let motors: BTreeMap<u8, _> = motor_ids.iter().map(|id| (*id, DEFINITION)).collect();
-        Ok(Self {
-            bus: Bus::new(serial, motors),
-        })
-    }
-
-    /// Open the port and hear every motor answer: what a lost bus must do to
-    /// count as back. Slow while the servos are silent, so it runs off the loop.
-    fn open_answering(path: &str, motor_ids: &[u8]) -> anyhow::Result<Self> {
-        let mut port = Self::open(path, motor_ids)?;
-        let answers = port
-            .bus
-            .sync_read_register(motor_ids, "torque_enable")
-            .map_err(|failure| {
-                anyhow!("Feetech bus {path}: motors {motor_ids:?} did not all answer: {failure}")
-            })?;
-        ensure!(
-            answers.len() == motor_ids.len(),
-            "Feetech bus {path}: {} of {} motors answered",
-            answers.len(),
-            motor_ids.len()
-        );
-        Ok(port)
-    }
-}
-
 /// A reconnection running on its own thread, so no cycle waits on a port that
 /// may take a timeout per silent motor to answer.
 struct Attempt {
     started: Instant,
     /// Gone once this attempt's outcome was taken.
-    outcome: Option<Receiver<anyhow::Result<Port>>>,
+    outcome: Option<Receiver<anyhow::Result<Bus>>>,
 }
 
-/// The real bus: rustypot over a serial port.
-pub struct SerialBus {
-    path: String,
+type OpenBus = dyn Fn(&[u8]) -> anyhow::Result<Bus> + Send + Sync;
+
+/// STS3215 register I/O and reconnection over a Rustypot bus.
+pub struct FeetechBus {
+    label: String,
     motor_ids: Vec<u8>,
     /// None from a reconnection's start until it restores the bus.
-    port: Option<Port>,
+    bus: Option<Bus>,
+    open_bus: Arc<OpenBus>,
     attempt: Option<Attempt>,
     timing: BusTiming,
 }
 
-impl SerialBus {
+impl FeetechBus {
+    /// Open a bus using caller-provided serial I/O. The factory is called at
+    /// startup and again on the recovery thread if the connection is lost.
+    ///
     /// # Errors
-    /// The port cannot be opened.
-    pub fn open(path: &str, motor_ids: &[u8]) -> anyhow::Result<Self> {
+    /// The transport could not be opened.
+    pub fn open_with_transport(
+        label: &str,
+        motor_ids: &[u8],
+        open_transport: impl Fn() -> anyhow::Result<Box<dyn SerialTransport>> + Send + Sync + 'static,
+    ) -> anyhow::Result<Self> {
+        Self::connect(label, motor_ids, move |ids| {
+            Ok(Bus::with_transport(
+                open_transport()?,
+                motor_definitions(ids),
+            ))
+        })
+    }
+
+    pub(super) fn connect(
+        label: &str,
+        motor_ids: &[u8],
+        open_bus: impl Fn(&[u8]) -> anyhow::Result<Bus> + Send + Sync + 'static,
+    ) -> anyhow::Result<Self> {
+        let bus = open_bus(motor_ids)?;
         Ok(Self {
-            path: path.to_owned(),
+            label: label.to_owned(),
             motor_ids: motor_ids.to_vec(),
-            port: Some(Port::open(path, motor_ids)?),
+            bus: Some(bus),
+            open_bus: Arc::new(open_bus),
             attempt: None,
             timing: BusTiming::new(),
         })
@@ -189,36 +160,10 @@ impl SerialBus {
         &self.timing
     }
 
-    fn port(&mut self) -> anyhow::Result<&mut Port> {
-        self.port
+    pub(super) fn connected_bus(&mut self) -> anyhow::Result<&mut Bus> {
+        self.bus
             .as_mut()
-            .with_context(|| format!("The Feetech bus {} is disconnected", self.path))
-    }
-
-    pub(crate) fn set_timeout(&mut self, timeout: Duration) -> anyhow::Result<()> {
-        self.port()?
-            .bus
-            .set_timeout(timeout)
-            .map_err(|error| anyhow!("Setting Feetech bus timeout: {error}"))
-    }
-
-    pub(crate) fn reset_parameters_keep_id(&mut self, id: u8) -> anyhow::Result<()> {
-        self.port()?
-            .bus
-            .reset_parameters_keep_id(id)
-            .map_err(|error| anyhow!("Motor {id}, restoring parameters: {error}"))
-    }
-
-    pub(crate) fn write_acknowledged(
-        &mut self,
-        id: u8,
-        register: &str,
-        value: i64,
-    ) -> anyhow::Result<()> {
-        self.port()?
-            .bus
-            .write_register(id, register, value)
-            .map_err(|error| anyhow!("Motor {id}, writing {register}: {error}"))
+            .with_context(|| format!("The Feetech bus {} is disconnected", self.label))
     }
 
     /// Run one request with retries, timing each answered attempt and counting
@@ -253,10 +198,10 @@ impl SerialBus {
     }
 }
 
-impl ServoBus for SerialBus {
+impl ServoBus for FeetechBus {
     fn read_state_block(&mut self, ids: &[u8]) -> anyhow::Result<Vec<StateBlock>> {
-        let Some(Port { bus }) = self.port.as_mut() else {
-            bail!("The Feetech bus {} is disconnected", self.path);
+        let Some(bus) = self.bus.as_mut() else {
+            bail!("The Feetech bus {} is disconnected", self.label);
         };
         let replies =
             Self::timed_request(bus, &mut self.timing, READ_RETRIES, "state block", |bus| {
@@ -281,8 +226,8 @@ impl ServoBus for SerialBus {
     }
 
     fn read(&mut self, ids: &[u8], register: &str) -> anyhow::Result<Vec<i64>> {
-        let Some(Port { bus, .. }) = self.port.as_mut() else {
-            bail!("The Feetech bus {} is disconnected", self.path);
+        let Some(bus) = self.bus.as_mut() else {
+            bail!("The Feetech bus {} is disconnected", self.label);
         };
         // An STS3215's reply status holds alarms only, never a refusal, so the
         // value is all there is to read.
@@ -292,8 +237,8 @@ impl ServoBus for SerialBus {
     }
 
     fn write(&mut self, ids: &[u8], register: &str, values: &[i64]) -> anyhow::Result<()> {
-        let Some(Port { bus, .. }) = self.port.as_mut() else {
-            bail!("The Feetech bus {} is disconnected", self.path);
+        let Some(bus) = self.bus.as_mut() else {
+            bail!("The Feetech bus {} is disconnected", self.label);
         };
         Self::timed_request(bus, &mut self.timing, WRITE_RETRIES, register, |bus| {
             bus.sync_write_register(ids, register, values)
@@ -301,9 +246,8 @@ impl ServoBus for SerialBus {
     }
 
     fn reconnect(&mut self) -> Reconnection {
-        // An open port would refuse its own reopening (it is opened exclusively),
-        // and after a USB re-enumeration it is dead anyway.
-        self.port = None;
+        // Release the transport before opening a replacement, including exclusive OS ports.
+        self.bus = None;
         if let Some(attempt) = &mut self.attempt
             && let Some(outcome) = &attempt.outcome
         {
@@ -314,8 +258,8 @@ impl ServoBus for SerialBus {
             };
             attempt.outcome = None;
             return match finished {
-                Ok(port) => {
-                    self.port = Some(port);
+                Ok(bus) => {
+                    self.bus = Some(bus);
                     self.attempt = None;
                     Reconnection::Restored
                 }
@@ -328,9 +272,11 @@ impl ServoBus for SerialBus {
             .is_none_or(|attempt| attempt.started.elapsed() >= RECONNECT_INTERVAL)
         {
             let (sender, receiver) = mpsc::channel();
-            let (path, motor_ids) = (self.path.clone(), self.motor_ids.clone());
+            let open_bus = Arc::clone(&self.open_bus);
+            let label = self.label.clone();
+            let motor_ids = self.motor_ids.clone();
             std::thread::spawn(move || {
-                let _ = sender.send(Port::open_answering(&path, &motor_ids));
+                let _ = sender.send(open_answering_bus(&label, &motor_ids, open_bus.as_ref()));
             });
             self.attempt = Some(Attempt {
                 started: Instant::now(),
@@ -341,7 +287,9 @@ impl ServoBus for SerialBus {
     }
 
     fn set_torque(&mut self, ids: &[u8], enabled: bool) -> anyhow::Result<()> {
-        let failed = self.port()?.bus.set_torque(ids, enabled, TORQUE_RETRIES);
+        let failed = self
+            .connected_bus()?
+            .set_torque(ids, enabled, TORQUE_RETRIES);
         if failed.is_empty() {
             return Ok(());
         }
@@ -355,4 +303,26 @@ impl ServoBus for SerialBus {
             motors.join(", ")
         )
     }
+}
+
+pub(super) fn motor_definitions(
+    motor_ids: &[u8],
+) -> BTreeMap<u8, rustypot::servo::ServoDefinition> {
+    motor_ids.iter().map(|id| (*id, DEFINITION)).collect()
+}
+
+fn open_answering_bus(label: &str, motor_ids: &[u8], open_bus: &OpenBus) -> anyhow::Result<Bus> {
+    let mut bus = open_bus(motor_ids)?;
+    let answers = bus
+        .sync_read_register(motor_ids, "torque_enable")
+        .map_err(|failure| {
+            anyhow!("Feetech bus {label}: motors {motor_ids:?} did not all answer: {failure}")
+        })?;
+    ensure!(
+        answers.len() == motor_ids.len(),
+        "Feetech bus {label}: {} of {} motors answered",
+        answers.len(),
+        motor_ids.len()
+    );
+    Ok(bus)
 }

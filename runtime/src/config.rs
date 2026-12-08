@@ -1,18 +1,18 @@
 //! Per-arm hardware configuration, independent of station policy.
 
 use crate::calibration::validate_encoder_calibration;
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 use crate::calibration::{LerobotMotorCalibration, load_calibration};
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 use crate::servo_registers::{self, RETURN_DELAY_TIME};
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 use crate::settings::{FeetechSettings, Sign};
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 use crate::setup::So101Joint;
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 use std::path::Path;
 
 /// One motor's entry from the arm's `LeRobot` calibration file.
@@ -63,6 +63,7 @@ pub struct FeetechGripper {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FeetechConfig {
+    /// OS device path used by the native serial opener. A supplied bus does not use it.
     pub port: String,
     /// The arm's joints in order.
     pub joints: Vec<FeetechMotor>,
@@ -79,7 +80,7 @@ pub struct FeetechConfig {
     pub max_voltage_volts: f64,
 }
 
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 fn feetech_motor(
     calibration: &std::collections::BTreeMap<u8, LerobotMotorCalibration>,
     joint: So101Joint,
@@ -110,7 +111,7 @@ fn feetech_motor(
 ///
 /// # Errors
 /// Wiring, alignment or calibration is invalid, or the arm has no configured port.
-#[cfg(feature = "host")]
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub fn load_arm_config(
     gripper_force_fraction: Option<f64>,
     settings: &FeetechSettings,
@@ -169,12 +170,16 @@ pub fn load_arm_config(
 }
 
 impl FeetechConfig {
-    /// Validate the motor signs, calibrated ranges and voltage interval.
+    /// Validate a native serial arm configuration, including its device path.
     ///
     /// # Errors
     /// A sign, range or supply interval cannot describe a usable motor mapping.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.port.trim().is_empty(), "The Feetech port is empty");
+        self.validate_motor_configuration()
+    }
+
+    fn validate_motor_configuration(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.joints.is_empty(), "The arm has no joint motors");
         anyhow::ensure!(
             [
@@ -254,20 +259,17 @@ impl FeetechConfig {
     }
 }
 
-#[cfg(feature = "host")]
 pub(crate) struct ValidatedFeetechConfig(FeetechConfig);
 
-#[cfg(feature = "host")]
 impl TryFrom<FeetechConfig> for ValidatedFeetechConfig {
     type Error = anyhow::Error;
 
     fn try_from(config: FeetechConfig) -> anyhow::Result<Self> {
-        config.validate()?;
+        config.validate_motor_configuration()?;
         Ok(Self(config))
     }
 }
 
-#[cfg(feature = "host")]
 impl std::ops::Deref for ValidatedFeetechConfig {
     type Target = FeetechConfig;
 

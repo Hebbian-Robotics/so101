@@ -26,8 +26,8 @@ from `servo_registers`, the register settings every arm runs. Both are independe
 retaining the existing serialized Feetech field names.
 
 ```rust,no_run
-# #[cfg(feature = "host")]
-# mod host_example {
+# #[cfg(feature = "os-serial-ports")]
+# mod os_serial_example {
 use hebbian_so101::{config::FeetechConfig, driver::Servos};
 
 fn inspect(config: FeetechConfig) -> anyhow::Result<()> {
@@ -83,7 +83,13 @@ No station or policy runtime is required. Host applications adapt hardware
 telemetry/errors to their own controller interfaces and keep application safety
 policy outside this crate. See the repository README for upstream references.
 
-The default `host` feature includes servo bus access, USB discovery,
-local arm configuration loading, and commissioning. Consumers that only need the
-configuration and telemetry types can disable default features. The `schema`
-feature is available in either build.
+The shared `Servos` driver owns preflight, calibration application, feedback,
+commands and recovery. `FeetechBus::open_with_transport` uses the same Rustypot
+register I/O with a caller-provided serial transport. The transport factory
+opens a fresh connection on startup and on the recovery thread.
+
+The default `local-arm-discovery-and-commissioning` feature enables local arm
+configuration, USB discovery, and commissioning. It also enables
+`os-serial-ports`, which provides `SerialBus::open` and `Servos::open` for
+serial devices exposed by the operating system. Existing callers get both
+features by default. The `schema` feature is independent.

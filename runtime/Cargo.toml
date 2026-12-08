@@ -10,12 +10,11 @@ repository = "https://github.com/Hebbian-Robotics/so101"
 readme = "README.md"
 
 [features]
-default = ["host"]
-host = [
+default = ["local-arm-discovery-and-commissioning"]
+os-serial-ports = ["dep:serialport", "rustypot/serialport"]
+local-arm-discovery-and-commissioning = [
+    "os-serial-ports",
     "dep:directories-next",
-    "dep:hdrhistogram",
-    "dep:rustypot",
-    "dep:serialport",
     "dep:toml",
     "dep:uuid",
 ]
@@ -24,8 +23,9 @@ schema = ["dep:schemars"]
 [dependencies]
 anyhow = "1.0.104"
 directories-next = { version = "2", optional = true }
-hdrhistogram = { optional = true, version = "7.6.0", default-features = false }
-rustypot = { version = "1.16.0", optional = true }
+hdrhistogram = { version = "7.6.0", default-features = false }
+# Keep the transport API pinned until rustypot publishes Bus::with_transport.
+rustypot = { git = "https://github.com/kstonekuan/rustypot", rev = "6cdf65e5e8c86b5a75a2461080bada597e98170c", default-features = false }
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

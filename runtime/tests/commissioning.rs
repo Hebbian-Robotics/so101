@@ -1,4 +1,4 @@
-#![cfg(feature = "host")]
+#![cfg(feature = "local-arm-discovery-and-commissioning")]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
