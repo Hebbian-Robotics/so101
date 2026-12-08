@@ -80,6 +80,8 @@ jobs:
           cargo clippy --manifest-path runtime/Cargo.toml --locked --all-targets --all-features -- -D warnings
       - name: Test runtime and documentation
         run: cargo test --manifest-path runtime/Cargo.toml --locked --all-features
+      - name: Check shared runtime types without host drivers
+        run: cargo clippy --manifest-path runtime/Cargo.toml --locked --all-targets --no-default-features --features schema -- -D warnings
   browser-assets:
     needs: changes
     if: needs.changes.outputs.native == 'true'

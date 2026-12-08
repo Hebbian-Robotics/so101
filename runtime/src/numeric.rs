@@ -12,6 +12,7 @@ pub(crate) fn register_value(value: i64) -> f64 {
 /// A value already rounded and bounded to a servo's range, as an integer.
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
+#[cfg(feature = "host")]
 pub(crate) fn rounded(value: f64) -> i64 {
     value.round() as i64
 }

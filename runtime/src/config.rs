@@ -1,11 +1,18 @@
 //! Per-arm hardware configuration, independent of station policy.
 
-use crate::calibration::{LerobotMotorCalibration, load_calibration, validate_encoder_calibration};
+use crate::calibration::validate_encoder_calibration;
+#[cfg(feature = "host")]
+use crate::calibration::{LerobotMotorCalibration, load_calibration};
+#[cfg(feature = "host")]
 use crate::servo_registers::{self, RETURN_DELAY_TIME};
+#[cfg(feature = "host")]
 use crate::settings::{FeetechSettings, Sign};
+#[cfg(feature = "host")]
 use crate::setup::So101Joint;
+#[cfg(feature = "host")]
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "host")]
 use std::path::Path;
 
 /// One motor's entry from the arm's `LeRobot` calibration file.
@@ -72,6 +79,7 @@ pub struct FeetechConfig {
     pub max_voltage_volts: f64,
 }
 
+#[cfg(feature = "host")]
 fn feetech_motor(
     calibration: &std::collections::BTreeMap<u8, LerobotMotorCalibration>,
     joint: So101Joint,
@@ -102,6 +110,7 @@ fn feetech_motor(
 ///
 /// # Errors
 /// Wiring, alignment or calibration is invalid, or the arm has no configured port.
+#[cfg(feature = "host")]
 pub fn load_arm_config(
     gripper_force_fraction: Option<f64>,
     settings: &FeetechSettings,
@@ -245,8 +254,10 @@ impl FeetechConfig {
     }
 }
 
+#[cfg(feature = "host")]
 pub(crate) struct ValidatedFeetechConfig(FeetechConfig);
 
+#[cfg(feature = "host")]
 impl TryFrom<FeetechConfig> for ValidatedFeetechConfig {
     type Error = anyhow::Error;
 
@@ -256,6 +267,7 @@ impl TryFrom<FeetechConfig> for ValidatedFeetechConfig {
     }
 }
 
+#[cfg(feature = "host")]
 impl std::ops::Deref for ValidatedFeetechConfig {
     type Target = FeetechConfig;
 

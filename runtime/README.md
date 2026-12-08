@@ -26,6 +26,8 @@ from `servo_registers`, the register settings every arm runs. Both are independe
 retaining the existing serialized Feetech field names.
 
 ```rust,no_run
+# #[cfg(feature = "host")]
+# mod host_example {
 use hebbian_so101::{config::FeetechConfig, driver::Servos};
 
 fn inspect(config: FeetechConfig) -> anyhow::Result<()> {
@@ -36,6 +38,7 @@ fn inspect(config: FeetechConfig) -> anyhow::Result<()> {
     println!("Motor temperatures: {:?}", feedback.temperatures_celsius);
     Ok(())
 }
+# }
 ```
 
 Opening the bus, preflight and reading feedback do not enable torque or send
@@ -79,3 +82,8 @@ The browser and terminal share the same calibration session and hardware operati
 No station or policy runtime is required. Host applications adapt hardware
 telemetry/errors to their own controller interfaces and keep application safety
 policy outside this crate. See the repository README for upstream references.
+
+The default `host` feature includes servo bus access, USB discovery,
+local arm configuration loading, and commissioning. Consumers that only need the
+configuration and telemetry types can disable default features. The `schema`
+feature is available in either build.

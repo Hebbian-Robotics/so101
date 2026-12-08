@@ -3,14 +3,20 @@
 #![doc = include_str!("../README.md")]
 
 pub mod calibration;
+#[cfg(feature = "host")]
 pub mod commissioning;
 pub mod config;
+#[cfg(feature = "host")]
 pub mod discovery;
+#[cfg(feature = "host")]
 pub mod driver;
 mod numeric;
+#[cfg(feature = "host")]
 pub mod registry;
+#[cfg(feature = "host")]
 pub mod servo_registers;
 pub mod settings;
+#[cfg(feature = "host")]
 pub mod setup;
 pub mod telemetry;
 
