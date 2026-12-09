@@ -1712,7 +1712,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "rustypot"
 version = "1.16.0"
-source = "git+https://github.com/kstonekuan/rustypot?rev=6cdf65e5e8c86b5a75a2461080bada597e98170c#6cdf65e5e8c86b5a75a2461080bada597e98170c"
+source = "git+https://github.com/Hebbian-Robotics/rustypot?rev=6cdf65e5e8c86b5a75a2461080bada597e98170c#6cdf65e5e8c86b5a75a2461080bada597e98170c"
 dependencies = [
  "clap",
  "log",
