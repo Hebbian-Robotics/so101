@@ -419,11 +419,17 @@ fn preflight_refuses_what_is_not_as_the_profile_expects() {
 }
 
 #[test]
-fn preflight_refuses_an_alarm() {
-    let mut bus = FakeBus::healthy();
-    bus.set(2, "status", 1 << 2);
-    let message = servos(bus).preflight().unwrap_err().to_string();
-    assert!(message.contains("temperature"), "{message}");
+fn startup_refuses_a_servo_alarm_or_a_single_hot_sample() {
+    for (register, value) in [("status", 1 << 2), ("present_temperature", 90)] {
+        let mut bus = FakeBus::healthy();
+        bus.set(2, register, value);
+        let mut arm = servos(bus);
+        let message = arm.preflight().unwrap_err().to_string();
+        assert!(message.contains("temperature"), "{message}");
+        let message = arm.enable().unwrap_err().to_string();
+        assert!(message.contains("temperature"), "{message}");
+        assert_eq!(arm.bus.torque_changes.len(), 0);
+    }
 }
 
 #[test]

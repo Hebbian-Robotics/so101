@@ -236,10 +236,31 @@ impl<B: ServoBus> Servos<B> {
         }) {
             bail!("Supply voltage out of range: {voltages:?}");
         }
+        self.check_health_before_motion()
+    }
+
+    fn exceeds_temperature_limit(&self, feedback: &Feedback) -> bool {
+        feedback
+            .temperatures_celsius
+            .iter()
+            .chain(
+                feedback
+                    .environment_confirmations
+                    .iter()
+                    .map(|reading| &reading.temperature_celsius),
+            )
+            .any(|temperature| *temperature > self.config.max_temperature_celsius)
+    }
+
+    fn check_health_before_motion(&mut self) -> anyhow::Result<()> {
         let feedback = self.read_state()?;
-        if let Some(fault) = feedback.fault {
+        if let Some(ref fault) = feedback.fault {
             bail!("Motor alarm before motion: {fault}");
         }
+        ensure!(
+            !self.exceeds_temperature_limit(&feedback),
+            "Motor temperature exceeds its configured limit"
+        );
         Ok(())
     }
 
@@ -519,11 +540,7 @@ impl<B: ServoBus> Servos<B> {
             .collect();
         let feedback = self.read_state()?;
         let health_issue = feedback.fault.clone().or_else(|| {
-            if feedback
-                .temperatures_celsius
-                .iter()
-                .any(|temperature| *temperature > self.config.max_temperature_celsius)
-            {
+            if self.exceeds_temperature_limit(&feedback) {
                 Some("Motor temperature exceeds its configured limit".into())
             } else if feedback.voltages_volts.iter().any(|voltage| {
                 !(self.config.min_voltage_volts..=self.config.max_voltage_volts).contains(voltage)
@@ -642,7 +659,7 @@ impl<B: ServoBus> Servos<B> {
 
     /// Check the servos before any torque: torque off, the arm's calibration and
     /// position-loop gains on the servos as the profile expects, position mode,
-    /// supply voltage, and no alarm.
+    /// supply voltage, motor temperature, and no alarm.
     ///
     /// # Errors
     /// The bus failed, or a servo is not as expected.
@@ -664,8 +681,9 @@ impl<B: ServoBus> Servos<B> {
     /// grip force is capped in RAM (not EEPROM) first.
     ///
     /// # Errors
-    /// The bus failed, or a servo's goal did not take.
+    /// The bus failed, a motor was unhealthy, or a servo's goal did not take.
     pub fn enable(&mut self) -> anyhow::Result<()> {
+        self.check_health_before_motion()?;
         if let Some(gripper) = &self.config.gripper {
             let id = [gripper.motor.id];
             let present = self.bus.read(&id, "present_position")?;
