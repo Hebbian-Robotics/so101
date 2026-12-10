@@ -41,7 +41,7 @@ jobs:
             native:
               - 'setup/native/**'
               - 'setup/web/**'
-              - 'setup/src/so101_setup/assets/robot/**'
+              - 'setup/assets/robot/**'
               - 'runtime/**'
               - '.cargo/**'
               - 'package.json'
@@ -135,7 +135,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: browser-assets
-          path: setup/src/so101_setup/assets/web
+          path: setup/assets/web
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: setup/native -> target
@@ -159,4 +159,4 @@ jobs:
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           output: ${{ runner.temp }}/documentation-links.md
-          args: --offline README.md CONTRIBUTING.md runtime/README.md setup/README.md setup/src/so101_setup/COORDINATES.md
+          args: --offline README.md CONTRIBUTING.md runtime/README.md setup/README.md setup/COORDINATES.md

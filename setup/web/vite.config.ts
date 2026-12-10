@@ -11,7 +11,7 @@ export default defineConfig({
   },
   publicDir: false,
   build: {
-    outDir: resolve(import.meta.dirname, "../src/so101_setup/assets/web"),
+    outDir: resolve(import.meta.dirname, "../assets/web"),
     emptyOutDir: true,
     target: "es2023",
     chunkSizeWarningLimit: 1500,

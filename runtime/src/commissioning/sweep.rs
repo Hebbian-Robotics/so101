@@ -122,3 +122,43 @@ pub(super) fn position_distance(first: i64, second: i64) -> i64 {
     let difference = (second - first).abs();
     difference.min(STS3215_RESOLUTION - difference)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrapped_sweep_preserves_travel_and_reference_angle() -> Result<()> {
+        let mut sweep = EncoderSweep::start(1200)?;
+        for position in [500, 3900, 3200, 2500, 1800, 1490] {
+            sweep.record(position)?;
+        }
+        for sign in [Sign::Positive, Sign::Negative] {
+            let estimate = sweep.estimate(-785, sign, 0.25)?;
+            assert_eq!(estimate.range_max - estimate.range_min, 3806);
+            assert!((0..STS3215_RESOLUTION).contains(&estimate.range_min));
+            assert!((0..STS3215_RESOLUTION).contains(&estimate.range_max));
+            let reference_angle = joint_radians(
+                estimate.reference_steps,
+                sign,
+                estimate.model_offset_radians,
+            );
+            assert!((reference_angle - 0.25).abs() < 1e-12);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ambiguous_or_excess_travel_leaves_the_last_valid_sweep_available() -> Result<()> {
+        let mut sweep = EncoderSweep::start(2000)?;
+        assert!(sweep.estimate(0, Sign::Positive, 0.0).is_err());
+        assert!(sweep.record(4048).is_err());
+        for position in [1000, 0, 3096, 2096] {
+            sweep.record(position)?;
+        }
+        assert!(sweep.record(1096).is_err());
+        let estimate = sweep.estimate(0, Sign::Positive, 0.0)?;
+        assert_eq!(estimate.range_max - estimate.range_min, 4000);
+        Ok(())
+    }
+}

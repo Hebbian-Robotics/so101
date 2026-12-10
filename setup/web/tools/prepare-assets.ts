@@ -90,10 +90,7 @@ for (const record of Object.values(records).flat()) {
       `No license text found for runtime dependency ${record.name}`,
     );
 }
-const robotAssets = resolve(
-  import.meta.dirname,
-  "../../src/so101_setup/assets",
-);
+const robotAssets = resolve(import.meta.dirname, "../../assets");
 cpSync(resolve(robotAssets, "robot"), resolve(robotAssets, "web/robot"), {
   recursive: true,
 });

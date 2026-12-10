@@ -218,17 +218,7 @@ impl ArmSetup {
     }
 
     pub(crate) fn parse(text: &str, path: &Path) -> anyhow::Result<Self> {
-        let document: toml::Table = toml::from_str(text)
-            .with_context(|| format!("Invalid SO-101 setup {}", path.display()))?;
-        ensure!(
-            !document.contains_key("servos"),
-            "{} has a [servos] section, which is no longer supported: every arm runs the \
-             standard servo registers (hebbian_so101::servo_registers). Remove the section.",
-            path.display()
-        );
-        document
-            .try_into()
-            .with_context(|| format!("Invalid SO-101 setup {}", path.display()))
+        toml::from_str(text).with_context(|| format!("Invalid SO-101 setup {}", path.display()))
     }
 
     pub(crate) fn validate(&self, serial: &str) -> anyhow::Result<()> {
@@ -258,14 +248,10 @@ impl ArmSetup {
 }
 
 impl MotorIds {
-    /// Check that the named calibration entries agree with the physical joint order.
+    /// Load the named calibration entries and check that they agree with the physical joint order.
     ///
     /// # Errors
     /// The file cannot be read or the named entries do not match this order.
-    pub fn validate_calibration_mapping(self, path: &Path) -> anyhow::Result<()> {
-        self.load_named_calibration(path).map(|_| ())
-    }
-
     pub fn load_named_calibration(
         self,
         path: &Path,
@@ -301,18 +287,7 @@ pub fn default_arm_config_directory() -> anyhow::Result<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
-    use super::{ArmSetup, MotorIds, So101Joint};
-
-    #[test]
-    fn a_setup_that_still_overrides_servo_registers_is_refused() {
-        let text = "serial = \"5CBC431221\"\n[servos]\nexpected_position_gains = [16, 0, 32]\n";
-        let refusal = ArmSetup::parse(text, Path::new("setup.toml"))
-            .err()
-            .map(|error| error.to_string());
-        assert!(refusal.is_some_and(|message| message.contains("[servos]")));
-    }
+    use super::{MotorIds, So101Joint};
 
     #[test]
     fn motor_ids_resolve_to_joints_through_the_arms_wiring() -> anyhow::Result<()> {

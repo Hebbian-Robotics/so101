@@ -12,9 +12,6 @@ cargo test --manifest-path setup/native/Cargo.toml --locked --all-features
 cargo run --manifest-path setup/native/Cargo.toml -- setup
 ```
 
-The prior Python implementation remains available for hardware comparison.
-Its checks use Python 3.12 or newer and `uv sync --project setup`.
-
 ## Release the setup CLI
 
 Update the version in `setup/native/Cargo.toml` and its lockfile, then push a
@@ -25,7 +22,7 @@ publishing. Reruns preserve existing release assets.
 ## Code Quality
 
 ```bash
-lychee --offline README.md CONTRIBUTING.md runtime/README.md setup/README.md setup/src/so101_setup/COORDINATES.md
+lychee --offline README.md CONTRIBUTING.md runtime/README.md setup/README.md setup/COORDINATES.md
 ```
 
 ### TypeScript
@@ -47,15 +44,6 @@ cargo clippy --manifest-path runtime/Cargo.toml --all-targets --all-features -- 
 cargo fmt --manifest-path runtime/Cargo.toml
 cargo clippy --manifest-path setup/native/Cargo.toml --all-targets --all-features -- -D warnings
 cargo fmt --manifest-path setup/native/Cargo.toml
-```
-
-### Python
-
-```bash
-uv run --project setup ruff check --fix  # Linting with auto-fix
-uv run --project setup ruff format       # Code formatting
-uv run --project setup ty check          # Type checking
-uv run --project setup lint-imports --config setup/pyproject.toml
 ```
 
 ## Code Style & Philosophy

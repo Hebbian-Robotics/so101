@@ -17,9 +17,7 @@ from numpy.typing import NDArray
 
 Vector = NDArray[numpy.float64]
 SOURCE_DIRECTORY = Path(__file__).resolve().parents[1]
-ASSET_DIRECTORY = (
-    SOURCE_DIRECTORY.parents[1] / "setup/src/so101_setup/assets/robot/so101"
-)
+ASSET_DIRECTORY = SOURCE_DIRECTORY.parents[1] / "setup/assets/robot/so101"
 
 
 def coordinates(vector: cadquery.Vector) -> Vector:

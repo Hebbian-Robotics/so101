@@ -12,7 +12,7 @@ use super::sweep::{ENCODER_MIDPOINT, rehomed_position};
 use super::{EncoderSweep, HOME_GRIPPER, HOME_JOINTS, MOTOR_NAMES, joint_radians};
 
 pub type CalibrationEntries = BTreeMap<String, LerobotMotorCalibration>;
-pub const GRIPPER: usize = 5;
+const GRIPPER: usize = 5;
 
 const MINIMUM_TRAVEL_DEGREES: [i64; 6] = [130, 130, 120, 130, 220, 75];
 
@@ -142,6 +142,30 @@ impl Draft {
             };
         }
         Ok(draft)
+    }
+
+    pub(super) fn preview(
+        &self,
+        positions: [i64; 6],
+        previous_homing: [i64; 6],
+    ) -> ([JointReading; 6], f64) {
+        let joints = std::array::from_fn(|index| {
+            let joint = self.joints[index];
+            JointReading {
+                name: MOTOR_NAMES[index],
+                position_radians: joint.position(positions[index], previous_homing[index]),
+                range_min: joint.range_min,
+                range_max: joint.range_max,
+                sign: joint.sign,
+                moving: false,
+                offset_radians: joint.offset,
+            }
+        });
+        let closed = self.gripper.closed_position_radians;
+        let open = self.gripper.open_position_radians;
+        let gripper_opening =
+            ((joints[GRIPPER].position_radians - closed) / (open - closed)).clamp(0.0, 1.0);
+        (joints, gripper_opening)
     }
 
     #[must_use]

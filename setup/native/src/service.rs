@@ -623,6 +623,20 @@ mod tests {
                 assert_eq!(terminal_state["stage"], "disconnected");
                 assert_eq!(terminal_state["stage"], browser_state["stage"]);
 
+                let cross_origin_action = browser
+                    .post(format!("{}/api/action", address.url()))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, "https://other.example")
+                    .send_json(&Action::Disconnect)?;
+                assert_eq!(cross_origin_action.status(), StatusCode::UNAUTHORIZED);
+
+                let unknown_action = browser
+                    .post(format!("{}/api/action", address.url()))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::ORIGIN, address.url())
+                    .send_json(serde_json::json!({"action": "enable_torque"}))?;
+                assert_eq!(unknown_action.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
                 let rejected_save = client.act(&Action::Save {
                     model_verified: true,
                     review_revision: 0,

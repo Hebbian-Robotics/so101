@@ -11,6 +11,7 @@
 //! profile and the arm's `LeRobot` calibration file.
 
 mod bus;
+mod environment;
 #[cfg(feature = "os-serial-ports")]
 mod serial;
 mod servos;

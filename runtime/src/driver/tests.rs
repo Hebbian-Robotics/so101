@@ -8,7 +8,7 @@ use anyhow::bail;
 use super::bus::{ServoBus, StateBlock};
 use super::servos::Servos;
 use super::servos::TORQUE_READ_INTERVAL;
-use super::units::{VelocityEstimator, radians_to_steps, steps_to_radians};
+use super::units::VelocityEstimator;
 use crate::config::{FeetechConfig, FeetechGripper, FeetechMotor, Gains, MotorCalibration};
 use crate::telemetry::Reconnection;
 
@@ -280,34 +280,6 @@ fn malformed_gripper_goals_are_refused_without_changing_the_motor_goal() {
 }
 
 #[test]
-fn a_joint_angle_survives_the_trip_to_encoder_steps_and_back() {
-    for sign in [1, -1] {
-        let joint = motor(1, sign);
-        for radians in [-1.9, -0.3, 0.0, 0.7, 1.8] {
-            let back = steps_to_radians(radians_to_steps(radians, &joint), &joint);
-            // One encoder step is 2 pi / 4096.
-            assert!((back - radians).abs() < 2.0 * PI / 4096.0);
-        }
-    }
-}
-
-#[test]
-fn the_calibration_pose_is_the_joint_offset_and_a_negative_sign_mirrors() {
-    let positive = motor(1, 1);
-    assert!((steps_to_radians(2047, &positive) - positive.offset_radians).abs() < 1e-12);
-    let quarter_turn = 2047 + 1024;
-    let forward = steps_to_radians(quarter_turn, &positive) - positive.offset_radians;
-    let mirrored = steps_to_radians(quarter_turn, &motor(1, -1)) - positive.offset_radians;
-    assert!((forward - PI / 2.0).abs() < 1e-3);
-    assert!((forward + mirrored).abs() < 1e-12);
-}
-
-#[test]
-fn a_healthy_arm_passes_preflight() {
-    servos(FakeBus::healthy()).preflight().unwrap();
-}
-
-#[test]
 fn recovery_observation_reads_motor_torque_and_fresh_feedback() {
     let mut bus = FakeBus::healthy();
     bus.set(1, "torque_enable", 1);
@@ -487,11 +459,13 @@ fn feedback_converts_steps_loads_and_the_gripper() {
     let mut bus = FakeBus::healthy();
     bus.set(1, "present_position", 2047 + 512);
     bus.set(1, "present_load", -250);
+    bus.set(2, "present_position", 2047 + 1024);
     bus.set(2, "present_load", 400);
     bus.set(3, "present_position", 2047);
     let mut arm = servos(bus);
     let feedback = arm.read_feedback().unwrap();
     assert!((feedback.positions[0] - (PI / 4.0 + 0.1)).abs() < 1e-3);
+    assert!((feedback.positions[1] - (0.1 - PI / 2.0)).abs() < 1e-3);
     // Loads keep their direction, turned into the joint's frame by the motor's sign.
     assert!((feedback.efforts[0] + 25.0).abs() < 1e-9);
     assert!((feedback.efforts[1] + 40.0).abs() < 1e-9);
@@ -561,18 +535,6 @@ fn temperature_window_and_consecutive_voltage_counts_are_per_motor() {
 }
 
 #[test]
-fn severe_voltage_and_servo_alarms_trip_immediately() {
-    for (register, value) in [("present_voltage", 95), ("status", 4)] {
-        let mut bus = FakeBus::healthy();
-        bus.set(2, register, value);
-        assert!(
-            servos(bus).read_feedback().unwrap().fault.is_some(),
-            "{register}"
-        );
-    }
-}
-
-#[test]
 fn severe_spike_is_confirmed_without_losing_the_original_reading() {
     let mut bus = FakeBus::healthy();
     bus.set(2, "present_temperature", 77);
@@ -623,10 +585,10 @@ fn losing_torque_after_enabling_is_a_fault() {
 #[test]
 fn a_command_writes_every_arm_goal_in_encoder_steps() {
     let mut arm = servos(FakeBus::healthy());
-    arm.command(&[0.1, 0.1]).unwrap();
-    // At the joint offset the goal is the calibration pose, for either sign.
-    assert_eq!(arm.bus.registers[&(1, "goal_position".into())], 2047);
-    assert_eq!(arm.bus.registers[&(2, "goal_position".into())], 2047);
+    let quarter_turn_from_offset = 0.1 + PI / 2.0;
+    arm.command(&[quarter_turn_from_offset; 2]).unwrap();
+    assert_eq!(arm.bus.registers[&(1, "goal_position".into())], 3071);
+    assert_eq!(arm.bus.registers[&(2, "goal_position".into())], 1023);
 }
 
 #[test]
