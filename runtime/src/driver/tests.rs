@@ -496,7 +496,7 @@ fn an_unset_return_delay_is_not_checked() {
 }
 
 #[test]
-fn an_alarm_or_overheating_is_reported_as_a_fault() {
+fn servo_alarm_is_reported_immediately_alongside_raw_temperatures() {
     let mut bus = FakeBus::healthy();
     bus.set(1, "status", 1 << 3);
     bus.set(3, "present_temperature", 70);
@@ -505,7 +505,7 @@ fn an_alarm_or_overheating_is_reported_as_a_fault() {
     assert_eq!(feedback.voltages_volts, [12.0, 12.0, 12.0]);
     let fault = feedback.fault.unwrap();
     assert!(fault.contains("1: current"), "{fault}");
-    assert!(fault.contains("3: over temperature 70C"), "{fault}");
+    assert!(!fault.contains("3: over temperature"), "{fault}");
 }
 
 #[test]
@@ -530,7 +530,7 @@ fn runtime_voltage_limits_apply_to_every_driven_motor() {
 }
 
 #[test]
-fn marginal_temperature_and_voltage_need_three_consecutive_samples_per_motor() {
+fn temperature_window_and_consecutive_voltage_counts_are_per_motor() {
     let mut arm = servos(FakeBus::healthy());
     arm.bus.set(1, "present_temperature", 66);
     arm.bus.set(2, "present_voltage", 104);
@@ -543,24 +543,13 @@ fn marginal_temperature_and_voltage_need_three_consecutive_samples_per_motor() {
     assert!(!fault.contains("1:"), "{fault}");
     arm.bus.set(2, "present_voltage", 120);
     arm.bus.set(1, "present_temperature", 66);
-    assert!(arm.read_feedback().unwrap().fault.is_none());
-    assert!(arm.read_feedback().unwrap().fault.is_none());
-    assert!(
-        arm.read_feedback()
-            .unwrap()
-            .fault
-            .unwrap()
-            .contains("1: over temperature")
-    );
+    let fault = arm.read_feedback().unwrap().fault.unwrap();
+    assert!(fault.contains("1: over temperature"), "{fault}");
 }
 
 #[test]
-fn severe_environmental_readings_and_servo_alarms_trip_immediately() {
-    for (register, value) in [
-        ("present_temperature", 105),
-        ("present_voltage", 95),
-        ("status", 4),
-    ] {
+fn severe_voltage_and_servo_alarms_trip_immediately() {
+    for (register, value) in [("present_voltage", 95), ("status", 4)] {
         let mut bus = FakeBus::healthy();
         bus.set(2, register, value);
         assert!(
@@ -586,18 +575,7 @@ fn severe_spike_is_confirmed_without_losing_the_original_reading() {
 }
 
 #[test]
-fn severe_confirmed_reading_or_failed_confirmation_does_not_clear_a_fault() {
-    let mut bus = FakeBus::healthy();
-    bus.set(2, "present_temperature", 77);
-    bus.confirmation_override = Some((2, 66, 120));
-    assert!(
-        servos(bus)
-            .read_feedback()
-            .unwrap()
-            .fault
-            .unwrap()
-            .contains("2:")
-    );
+fn failed_confirmation_is_a_read_error() {
     let mut bus = FakeBus::healthy();
     bus.set(2, "present_temperature", 77);
     bus.fail_confirmation = true;
@@ -605,25 +583,17 @@ fn severe_confirmed_reading_or_failed_confirmation_does_not_clear_a_fault() {
 }
 
 #[test]
-fn severe_overheat_from_within_limits_flags_a_possible_corrupted_read() {
+fn two_hot_reads_in_one_cycle_do_not_trip_and_age_out() {
     let mut bus = FakeBus::healthy();
-    bus.set(2, "present_temperature", 128);
-    bus.confirmation_override = Some((2, 97, 118));
-    let fault = servos(bus).read_feedback().unwrap().fault.unwrap();
-    assert!(
-        fault.contains("2: over temperature 97C (jumped from within limits to 128C"),
-        "{fault}"
-    );
-
-    let mut arm = servos(FakeBus::healthy());
-    arm.bus.set(1, "present_temperature", 66);
-    arm.read_feedback().unwrap();
-    arm.read_feedback().unwrap();
+    bus.confirmation_override = Some((2, 71, 120));
+    let mut arm = servos(bus);
+    for temperature in [37, 150, 36, 37, 66, 66] {
+        arm.bus.set(2, "present_temperature", temperature);
+        let feedback = arm.read_feedback().unwrap();
+        assert!(feedback.fault.is_none(), "temperature {temperature}");
+    }
     let fault = arm.read_feedback().unwrap().fault.unwrap();
-    assert!(
-        fault.contains("1: over temperature") && !fault.contains("jumped"),
-        "{fault}"
-    );
+    assert!(fault.contains("2: over temperature 66C"), "{fault}");
 }
 
 #[test]

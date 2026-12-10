@@ -24,8 +24,10 @@ const RECOVERY_HOLD_TOLERANCE_RADIANS: f64 = 0.02;
 /// status byte every cycle; this only catches a silent loss such as a power dip.
 pub(super) const TORQUE_READ_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Three consecutive marginal readings at 50 Hz take about 60 ms.
-const ENVIRONMENT_CONFIRMATION_SAMPLES: u8 = 3;
+/// Require three hot cycles out of the latest four, including the current cycle.
+const TEMPERATURE_WINDOW_MASK: u8 = 0b1111;
+const TEMPERATURE_CONFIRMATION_CYCLES: u32 = 3;
+const VOLTAGE_CONFIRMATION_SAMPLES: u8 = 3;
 /// A reading this far beyond a configured limit is not treated as marginal.
 const SEVERE_TEMPERATURE_MARGIN_CELSIUS: f64 = 5.0;
 const SEVERE_VOLTAGE_MARGIN_VOLTS: f64 = 1.0;
@@ -47,7 +49,7 @@ fn checked_goal(radians: f64, motor: &FeetechMotor) -> anyhow::Result<i64> {
 
 #[derive(Default)]
 struct EnvironmentReadings {
-    high_temperature: u8,
+    high_temperature_history: u8,
     low_voltage: u8,
     high_voltage: u8,
 }
@@ -58,19 +60,7 @@ fn confirmed_excursion(counter: &mut u8, outside: bool, severe: bool) -> bool {
         return false;
     }
     *counter = counter.saturating_add(1);
-    severe || *counter >= ENVIRONMENT_CONFIRMATION_SAMPLES
-}
-
-/// Flags an overheat confirmed only by one immediate re-read after a normal cycle.
-fn sudden_overheat_note(sudden: bool, initial_temperature: f64) -> String {
-    if !sudden {
-        return String::new();
-    }
-    format!(
-        " (jumped from within limits to {initial_temperature:.0}C in one cycle and a single \
-         immediate re-read confirmed it; this can be two corrupted bus reads, so check the next \
-         cycles' temperature in the trace)"
-    )
+    severe || *counter >= VOLTAGE_CONFIRMATION_SAMPLES
 }
 
 pub struct Servos<B: ServoBus> {
@@ -341,13 +331,14 @@ impl<B: ServoBus> Servos<B> {
             let temperature = numeric::register_value(evaluated.temperature);
             let voltage = numeric::register_value(evaluated.voltage) / 10.0;
             let readings = &mut self.environment_readings[index];
-            let overheated = confirmed_excursion(
-                &mut readings.high_temperature,
-                temperature > self.config.max_temperature_celsius,
-                severe_temperature && temperature > self.config.max_temperature_celsius,
-            );
-            // Only the severe reading and one re-read agreed; two corrupted reads look the same.
-            let sudden_overheat = overheated && readings.high_temperature == 1;
+            // An immediate re-read contributes to the same cycle as the initial read.
+            let above_temperature_limit = temperature > self.config.max_temperature_celsius;
+            readings.high_temperature_history = ((readings.high_temperature_history << 1)
+                | u8::from(above_temperature_limit))
+                & TEMPERATURE_WINDOW_MASK;
+            let overheated = above_temperature_limit
+                && readings.high_temperature_history.count_ones()
+                    >= TEMPERATURE_CONFIRMATION_CYCLES;
             let low_voltage = confirmed_excursion(
                 &mut readings.low_voltage,
                 voltage < self.config.min_voltage_volts,
@@ -366,7 +357,7 @@ impl<B: ServoBus> Servos<B> {
             let lost_torque = torque.is_some_and(|torque| !torque[index]);
             if alarm != 0 || overheated || lost_torque {
                 faults.push(format!(
-                    "{}: {}{}{} {temperature:.0}C{}",
+                    "{}: {}{}{} {temperature:.0}C",
                     motor_id,
                     if alarm == 0 && overheated {
                         "over temperature".to_owned()
@@ -379,7 +370,6 @@ impl<B: ServoBus> Servos<B> {
                     } else {
                         ""
                     },
-                    sudden_overheat_note(sudden_overheat, initial_temperature),
                 ));
             }
         }
