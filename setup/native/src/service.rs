@@ -25,6 +25,7 @@ use crate::app::{
     programming_ports,
 };
 
+#[cfg(embedded_web_assets)]
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const COOKIE: &str = "so101_session";
@@ -144,6 +145,8 @@ struct HttpState {
     address: ServiceAddress,
     app: Arc<Mutex<Application>>,
     updates: watch::Receiver<Update>,
+    #[cfg(not(embedded_web_assets))]
+    web_root: Arc<Path>,
 }
 
 type HttpError = (StatusCode, Json<Value>);
@@ -168,6 +171,16 @@ pub async fn serve(
     port: u16,
     no_browser: bool,
 ) -> Result<()> {
+    #[cfg(not(embedded_web_assets))]
+    let web_root = {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/web");
+        let path = path
+            .canonicalize()
+            .ok()
+            .filter(|path| path.join("index.html").is_file())
+            .context("Build the setup UI first with pnpm install and pnpm build")?;
+        Arc::from(path)
+    };
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
     let listener = tokio::net::TcpListener::bind(address).await?;
     let address = ServiceAddress {
@@ -184,6 +197,8 @@ pub async fn serve(
         address: address.clone(),
         app: application,
         updates,
+        #[cfg(not(embedded_web_assets))]
+        web_root,
     };
     let router = Router::new()
         .route("/api/action", post(action))
@@ -355,16 +370,45 @@ async fn asset(State(state): State<HttpState>, request: Request) -> Response {
     } else {
         path.trim_start_matches('/')
     };
-    let Some((_, bytes)) = ASSETS.iter().find(|(key, _)| *key == name) else {
+    #[cfg(embedded_web_assets)]
+    let body = ASSETS
+        .iter()
+        .find(|(key, _)| *key == name)
+        .map(|(_, bytes)| Body::from(*bytes));
+    #[cfg(not(embedded_web_assets))]
+    let body = {
+        let root = state.web_root;
+        let name = name.to_owned();
+        tokio::task::spawn_blocking(move || read_web_asset(&root, &name))
+            .await
+            .ok()
+            .flatten()
+            .map(Body::from)
+    };
+    let Some(body) = body else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut response = Response::new(Body::from(*bytes));
+    let mut response = Response::new(body);
     if let Ok(mime) =
         HeaderValue::from_str(mime_guess::from_path(name).first_or_octet_stream().as_ref())
     {
         response.headers_mut().insert(header::CONTENT_TYPE, mime);
     }
     response
+}
+
+#[cfg(not(embedded_web_assets))]
+fn read_web_asset(root: &Path, name: &str) -> Option<Vec<u8>> {
+    if name.split('/').any(|component| {
+        component.is_empty() || component.starts_with('.') || component.contains(['\\', ':'])
+    }) {
+        return None;
+    }
+    let path = root.join(name).canonicalize().ok()?;
+    if !path.starts_with(root) || !path.is_file() {
+        return None;
+    }
+    std::fs::read(path).ok()
 }
 
 async fn perform<T: Serialize + Send + 'static>(
@@ -565,7 +609,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn bundled_ui_and_cli_share_a_local_server() -> Result<()> {
+    async fn browser_ui_and_cli_share_a_local_server() -> Result<()> {
         let scratch = tempfile::tempdir()?;
         let directory = ServiceDirectory(scratch.path().to_owned());
         let app = Application::new(

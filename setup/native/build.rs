@@ -27,6 +27,13 @@ fn append_assets(directory: &Path, root: &Path, generated: &mut String) -> std::
 }
 
 fn main() -> std::io::Result<()> {
+    println!("cargo:rustc-check-cfg=cfg(embedded_web_assets)");
+    println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("PROFILE").as_deref() != Ok("release") {
+        return Ok(());
+    }
+    println!("cargo:rustc-cfg=embedded_web_assets");
+
     let manifest = std::env::var("CARGO_MANIFEST_DIR").map_err(std::io::Error::other)?;
     let web = Path::new(&manifest).join("../assets/web");
     println!("cargo:rerun-if-changed={}", web.display());

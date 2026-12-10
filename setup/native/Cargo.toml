@@ -6,6 +6,10 @@ rust-version = "1.92"
 license = "MIT"
 publish = false
 
+[features]
+default = ["self-update"]
+self-update = ["dep:self_update", "dep:flate2", "dep:sha2", "dep:tar"]
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
@@ -14,7 +18,7 @@ directories-next = "2"
 hebbian-so101 = { path = "../../runtime" }
 mime_guess = "2"
 open = "5"
-self_update = { version = "1.3.3", default-features = false, features = ["github", "ureq", "rustls", "compression-tar-gz", "checksums"] }
+self_update = { version = "1.3.3", optional = true, default-features = false, features = ["github", "ureq", "rustls", "compression-tar-gz", "checksums"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = { version = "4.10.1", default-features = false }
@@ -24,10 +28,10 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 uuid = { version = "1", features = ["v4"] }
 
-[dev-dependencies]
-flate2 = "1"
-sha2 = "0.11"
-tar = "0.4"
+# Updater test fixtures use these existing transitive dependencies directly.
+flate2 = { version = "1", optional = true }
+sha2 = { version = "0.11", optional = true }
+tar = { version = "0.4", optional = true }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
