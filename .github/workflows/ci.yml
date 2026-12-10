@@ -160,3 +160,18 @@ jobs:
         with:
           output: ${{ runner.temp }}/documentation-links.md
           args: --offline README.md CONTRIBUTING.md runtime/README.md setup/README.md setup/COORDINATES.md
+
+  ci-gate:
+    name: CI gate
+    if: ${{ always() }}
+    needs: [changes, runtime, browser-assets, native-setup, docs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require successful CI
+        env:
+          CHANGE_DETECTION_RESULT: ${{ needs.changes.result }}
+          CI_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          test "$CHANGE_DETECTION_RESULT" = success
+          jq -e 'all(.[]; . == "success" or . == "skipped")' <<< "$CI_RESULTS"
