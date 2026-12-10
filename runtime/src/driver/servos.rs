@@ -240,16 +240,17 @@ impl<B: ServoBus> Servos<B> {
     }
 
     fn exceeds_temperature_limit(&self, feedback: &Feedback) -> bool {
-        feedback
-            .temperatures_celsius
+        self.driven_ids
             .iter()
-            .chain(
-                feedback
+            .zip(&feedback.temperatures_celsius)
+            .any(|(motor_id, initial_temperature)| {
+                let evaluated_temperature = feedback
                     .environment_confirmations
                     .iter()
-                    .map(|reading| &reading.temperature_celsius),
-            )
-            .any(|temperature| *temperature > self.config.max_temperature_celsius)
+                    .find(|reading| reading.motor_id == *motor_id)
+                    .map_or(*initial_temperature, |reading| reading.temperature_celsius);
+                evaluated_temperature > self.config.max_temperature_celsius
+            })
     }
 
     fn check_health_before_motion(&mut self) -> anyhow::Result<()> {
