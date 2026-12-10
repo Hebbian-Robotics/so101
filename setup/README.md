@@ -7,8 +7,11 @@ browser assets and run the Rust CLI:
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-cargo run --manifest-path setup/native/Cargo.toml -- setup
+cargo run --manifest-path setup/native/Cargo.toml --no-default-features -- setup
 ```
+
+The development CLI reads the generated assets from disk. After a UI change,
+run `pnpm build` again and refresh the browser.
 
 To update an executable installed directly from GitHub Releases, close the
 running setup session and run `so101 update`. The command selects the archive

@@ -4,13 +4,18 @@
 
 Install Rust 1.92 or newer, Node 24 and pnpm 12. Linux builds use mold
 (`sudo apt-get install mold`). Run `pnpm install --frozen-lockfile` and
-`pnpm build` before compiling the setup CLI so Cargo can embed the built UI.
+`pnpm build` before starting the setup UI or running its integration tests.
+Development builds serve `setup/assets/web` from disk, so you can rebuild the UI
+and refresh the browser without recompiling Rust. Release builds embed that
+directory at compile time.
 
 ```sh
 cargo test --manifest-path runtime/Cargo.toml --locked --all-features
 cargo test --manifest-path setup/native/Cargo.toml --locked --all-features
-cargo run --manifest-path setup/native/Cargo.toml -- setup
+cargo run --manifest-path setup/native/Cargo.toml --no-default-features -- setup
 ```
+
+Omit `--no-default-features` when developing the `so101 update` command.
 
 ## Release the setup CLI
 

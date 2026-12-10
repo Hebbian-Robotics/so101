@@ -1,5 +1,6 @@
 mod app;
 mod service;
+#[cfg(feature = "self-update")]
 mod update;
 
 use std::io::{self, IsTerminal, Write};
@@ -26,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start a local setup service and open the bundled browser UI.
+    /// Start a local setup service and open the browser UI.
     Setup(SetupOptions),
     /// List USB controllers and adapters.
     List {
@@ -41,6 +42,7 @@ enum Command {
         command: CalibrationCommand,
     },
     /// Update a directly installed so101 executable from GitHub Releases.
+    #[cfg(feature = "self-update")]
     Update {
         /// Report whether a compatible release is available without installing it.
         #[arg(long)]
@@ -211,6 +213,7 @@ fn main() -> Result<()> {
     let directory = ServiceDirectory::locate()?;
     match cli.command {
         Command::Setup(options) => run_setup(&directory, &options),
+        #[cfg(feature = "self-update")]
         Command::Update { check } => update::run(&directory, check),
         Command::List {
             adapters,
