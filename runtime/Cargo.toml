@@ -25,7 +25,7 @@ anyhow = "1.0.104"
 directories-next = { version = "2", optional = true }
 hdrhistogram = { version = "7.6.0", default-features = false }
 # Keep the transport API pinned until rustypot publishes Bus::with_transport.
-rustypot = { git = "https://github.com/Hebbian-Robotics/rustypot", rev = "6cdf65e5e8c86b5a75a2461080bada597e98170c", default-features = false }
+rustypot = { git = "https://github.com/Hebbian-Robotics/rustypot", rev = "f64467383ef69d5f793184a2b02a9bfb5434b07d", default-features = false }
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
