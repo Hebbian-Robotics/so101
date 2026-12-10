@@ -15,5 +15,5 @@ __pycache__/
 *.egg-info/
 
 
-/setup/src/so101_setup/assets/web/
+/setup/assets/web/
 *.tsbuildinfo

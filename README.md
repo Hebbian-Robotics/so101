@@ -64,7 +64,7 @@ pnpm add '@hebbian/so101-model@github:Hebbian-Robotics/so101#v0.1.5'
 
 Import helpers from `@hebbian/so101-model/robot-model`. For example,
 `useRobotModel` loads `robot/so101/robot.urdf` relative to your page. Serve the
-[URDF and meshes](setup/src/so101_setup/assets/robot/so101) at that path and
+[URDF and meshes](setup/assets/robot/so101) at that path and
 preserve their Apache license. These helpers render the model; use the Rust
 driver or your control stack to communicate with the arm.
 
@@ -80,7 +80,7 @@ For assembly and the official setup workflow, follow the
 [LeRobot SO-101 guide](https://huggingface.co/docs/lerobot/so101) and
 [The Robot Studio hardware repository](https://github.com/TheRobotStudio/SO-ARM100).
 Servo transport uses [rustypot](https://docs.rs/rustypot/latest/rustypot/).
-This library's [coordinate conventions](setup/src/so101_setup/COORDINATES.md)
+This library's [coordinate conventions](setup/COORDINATES.md)
 explain its model alignment; physical calibration and tuning still need checks
 on the particular arm. Per-arm configs are user-owned and aren't shipped here.
 

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
+use hebbian_so101::calibration::STS3215_RESOLUTION;
 use hebbian_so101::commissioning::{
     ARM_IDS, ArmFiles, HOME_GRIPPER, HOME_JOINTS, MOTOR_NAMES, Session, SessionView, Stage,
     program_motor_id, restore_servos,
@@ -105,6 +106,57 @@ enum ResetDecision {
     Decided,
 }
 
+#[derive(Clone, Copy, Default)]
+enum MotorOrderCheck {
+    #[default]
+    Idle,
+    AwaitingMovement([i64; 6]),
+    Detected(MotorOrder),
+}
+
+#[derive(Clone, Copy)]
+enum MotorOrder {
+    Ascending,
+    Descending,
+}
+
+impl MotorOrder {
+    fn wiring(self) -> [u8; 6] {
+        match self {
+            Self::Ascending => ARM_IDS,
+            Self::Descending => [6, 5, 4, 3, 2, 1],
+        }
+    }
+}
+
+impl MotorOrderCheck {
+    fn observe(self, positions: [i64; 6], motor_ids: MotorIds) -> Option<Self> {
+        let Self::AwaitingMovement(before) = self else {
+            return Some(Self::AwaitingMovement(positions));
+        };
+        let mut moved = motor_ids
+            .ordered()
+            .into_iter()
+            .zip(before.into_iter().zip(positions))
+            .filter_map(|(motor_id, (previous, current))| {
+                let distance = (previous - current).abs();
+                (distance.min(STS3215_RESOLUTION - distance) >= 16).then_some(motor_id)
+            });
+        match (moved.next(), moved.next()) {
+            (Some(1), None) => Some(Self::Detected(MotorOrder::Ascending)),
+            (Some(6), None) => Some(Self::Detected(MotorOrder::Descending)),
+            _ => None,
+        }
+    }
+
+    fn detected_order(self) -> Option<MotorOrder> {
+        match self {
+            Self::Detected(order) => Some(order),
+            Self::Idle | Self::AwaitingMovement(_) => None,
+        }
+    }
+}
+
 pub struct Application {
     config: PathBuf,
     calibration_root: PathBuf,
@@ -113,8 +165,7 @@ pub struct Application {
     session: Option<Session<SerialBus>>,
     revision: u64,
     reset: ResetDecision,
-    sample_order: Option<[i64; 6]>,
-    detected_base: Option<u8>,
+    motor_order: MotorOrderCheck,
     retry_at: Option<Instant>,
     notice: String,
 }
@@ -135,8 +186,7 @@ impl Application {
             session: None,
             revision: uuid::Uuid::new_v4().as_u64_pair().1 & ((1 << 52) - 1),
             reset: ResetDecision::Pending,
-            sample_order: None,
-            detected_base: None,
+            motor_order: MotorOrderCheck::Idle,
             retry_at: None,
             notice: String::new(),
         })
@@ -202,8 +252,7 @@ impl Application {
         ensure!(self.session.is_none(), "Disconnect the current arm first");
         self.session = Some(self.open_session(serial)?);
         self.reset = ResetDecision::Pending;
-        self.sample_order = None;
-        self.detected_base = None;
+        self.motor_order = MotorOrderCheck::Idle;
         self.retry_at = None;
         Ok(())
     }
@@ -246,8 +295,7 @@ impl Application {
         if let Err(error) = session.sample() {
             if error.downcast_ref::<CommunicationFailure>().is_some() {
                 session.pause();
-                self.sample_order = None;
-                self.detected_base = None;
+                self.motor_order = MotorOrderCheck::Idle;
                 self.revision += 1;
                 return Err(error).context("Calibration paused. Reconnecting to the same board");
             }
@@ -298,8 +346,7 @@ impl Application {
         if result.is_ok() {
             self.reset = ResetDecision::Decided;
         }
-        self.sample_order = None;
-        self.detected_base = None;
+        self.motor_order = MotorOrderCheck::Idle;
         self.revision += 1;
         result
     }
@@ -346,6 +393,7 @@ impl Application {
             }
             Action::Disconnect => {
                 self.session = None;
+                self.motor_order = MotorOrderCheck::Idle;
                 self.auto_connect = false;
                 self.retry_at = None;
             }
@@ -385,8 +433,7 @@ impl Application {
             Action::Restart => {
                 session.restart()?;
                 self.reset = ResetDecision::Pending;
-                self.sample_order = None;
-                self.detected_base = None;
+                self.motor_order = MotorOrderCheck::Idle;
                 Ok(())
             }
             Action::SkipServoReset => {
@@ -409,27 +456,34 @@ impl Application {
                 );
                 session.start_sweep(*joint_index)
             }
-            Action::FinishSweep => session.finish_sweep(),
+            Action::FinishSweep => {
+                session.finish_sweep()?;
+                self.motor_order = MotorOrderCheck::Idle;
+                Ok(())
+            }
             Action::MapMotorIds { motor_ids } => {
                 session.remap(*motor_ids)?;
-                self.sample_order = None;
-                self.detected_base = None;
+                self.motor_order = MotorOrderCheck::Idle;
                 Ok(())
             }
             Action::CheckMotorOrder => {
-                Self::check_motor_order(session, &mut self.sample_order, &mut self.detected_base)
+                ensure!(
+                    session.is_full_sweep(),
+                    "Check motor order during a full sweep"
+                );
+                session.sample()?;
+                self.motor_order = std::mem::take(&mut self.motor_order)
+                    .observe(session.positions(), session.setup.motor_ids)
+                    .context("Motor order is unclear. Try again and move only the base.")?;
+                Ok(())
             }
             Action::ApplyDetectedMotorOrder => {
-                let motor = self
-                    .detected_base
+                let order = self
+                    .motor_order
+                    .detected_order()
                     .context("Check which motor moves the base first")?;
-                let order = if motor == 1 {
-                    ARM_IDS
-                } else {
-                    [6, 5, 4, 3, 2, 1]
-                };
-                session.remap(MotorIds::from_joint_order(order)?)?;
-                self.detected_base = None;
+                session.remap(MotorIds::from_joint_order(order.wiring())?)?;
+                self.motor_order = MotorOrderCheck::Idle;
                 Ok(())
             }
             Action::ReverseJoint { index } => session.edit(*index, None),
@@ -459,37 +513,6 @@ impl Application {
                 bail!("Invalid session action")
             }
         }
-    }
-
-    fn check_motor_order(
-        session: &mut Session<SerialBus>,
-        sample_order: &mut Option<[i64; 6]>,
-        detected_base: &mut Option<u8>,
-    ) -> Result<()> {
-        ensure!(
-            session.is_full_sweep(),
-            "Check motor order during a full sweep"
-        );
-        session.sample()?;
-        let positions = session.positions();
-        *detected_base = None;
-        if let Some(before) = sample_order.take() {
-            let ids = session.setup.motor_ids.ordered();
-            let moved: Vec<_> = (0..6)
-                .filter(|&index| {
-                    let delta = (positions[index] - before[index]).abs();
-                    delta.min(4096 - delta) >= 16
-                })
-                .map(|index| ids[index])
-                .collect();
-            match moved.as_slice() {
-                [motor @ (1 | 6)] => *detected_base = Some(*motor),
-                _ => bail!("Motor order is unclear. Try again and move only the base."),
-            }
-        } else {
-            *sample_order = Some(positions);
-        }
-        Ok(())
     }
 
     pub fn view(&self) -> Result<View> {
@@ -530,8 +553,11 @@ impl Application {
                 .map(|session| session.files.reset_incomplete())
                 .transpose()?
                 .unwrap_or_default(),
-            checking_motor_order: self.sample_order.is_some(),
-            detected_base_motor: self.detected_base,
+            checking_motor_order: matches!(self.motor_order, MotorOrderCheck::AwaitingMovement(_)),
+            detected_base_motor: self
+                .motor_order
+                .detected_order()
+                .map(|order| order.wiring()[0]),
             model_variant: self
                 .session
                 .as_ref()
@@ -595,4 +621,32 @@ pub fn follower_motors() -> impl Serialize {
         .zip(MOTOR_NAMES)
         .map(|(id, joint)| serde_json::json!({ "id": id, "joint": joint }))
         .collect::<Vec<_>>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn motor_order_uses_physical_ids_and_ignores_small_motion_across_encoder_zero() -> Result<()> {
+        let motor_ids = MotorIds::from_joint_order([6, 2, 3, 4, 5, 1])?;
+        let captured = MotorOrderCheck::Idle
+            .observe([4095, 2000, 2000, 2000, 2000, 2000], motor_ids)
+            .context("Expected to start measuring movement")?;
+
+        for (positions, expected) in [
+            ([3, 2000, 2000, 2000, 2000, 2070], Some([1, 2, 3, 4, 5, 6])),
+            ([60, 2000, 2000, 2000, 2000, 2000], Some([6, 5, 4, 3, 2, 1])),
+            ([3, 2000, 2000, 2000, 2000, 2000], None),
+            ([3, 2070, 2000, 2000, 2000, 2000], None),
+            ([60, 2000, 2000, 2000, 2000, 2070], None),
+        ] {
+            let order = captured
+                .observe(positions, motor_ids)
+                .and_then(MotorOrderCheck::detected_order)
+                .map(MotorOrder::wiring);
+            assert_eq!(order, expected, "unexpected order for {positions:?}");
+        }
+        Ok(())
+    }
 }

@@ -15,7 +15,7 @@ from xml.etree import ElementTree
 
 import mujoco
 
-ASSET_DIRECTORY = Path(__file__).resolve().parents[3] / "setup/src/so101_setup/assets/robot/so101"
+ASSET_DIRECTORY = Path(__file__).resolve().parents[3] / "setup/assets/robot/so101"
 SERVO_RESPONSE = Path(__file__).resolve().parents[1] / "servo_response.toml"
 # MuJoCo has no command delay; simulators read it from the model under this name.
 COMMAND_DELAY_NUMERIC = "command_delay_seconds"

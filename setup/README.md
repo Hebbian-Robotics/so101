@@ -75,7 +75,7 @@ existing arm's model, edit that field before starting the tool. The viewer selec
 preserves the selection. This selects geometry; it does not recalibrate an
 existing arm or establish camera optical calibration.
 
-See [coordinate conventions](src/so101_setup/COORDINATES.md),
+See [coordinate conventions](COORDINATES.md),
 [development/build commands](../CONTRIBUTING.md), and the
 [official LeRobot guide](https://huggingface.co/docs/lerobot/so101).
 Use an external control application for powered operation. This workflow still
@@ -86,8 +86,7 @@ runs, defined once in the runtime's `servo_registers` module: position gains
 (P/I/D 32/0/32 on the shoulder lift and elbow, 16/0/32 elsewhere), return delay
 0 and maximum acceleration 254 on all six motors, and gripper maximum torque 500
 and protection current 250. These are raw register values. A single-joint
-recalibration leaves them alone. The legacy Python setup still carries its own
-copy of these values.
+recalibration leaves them alone.
 
 For an arm that needs different values, manually add `servo-overrides.toml`
 beside its `setup.toml`. Set only the keys it needs:

@@ -44,7 +44,7 @@ uv run models/soft-gripper-camera/tools/build_mjcf.py
 ```
 
 The generator checks the pinned CAD checksum and writes the optional URDF and
-meshes under `setup/src/so101_setup/assets/robot/so101`. It does not modify the
+meshes under `setup/assets/robot/so101`. It does not modify the
 stock URDF. Source dimensions are millimeters; exported meshes use meters.
 The separate mount STL translates into STEP coordinates by
 `[18.523165, -54.884434, -44.800674]` mm with no rotation.

@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::setup::{ArmSetup, MotorIds};
 
-use super::draft::{CalibrationEntries, Draft, GRIPPER, JointReading, Sweep, alignment_arrays};
+use super::draft::{CalibrationEntries, Draft, JointReading, Sweep, alignment_arrays};
 use super::hardware::{SetupBus, read_arm, require_torque_off};
 use super::storage::{ArmFiles, SaveTarget, SavedFiles, calibration_registers};
 use super::sweep::{position_distance, validate_position};
@@ -559,28 +559,10 @@ impl<Bus: SetupBus> Session<Bus> {
                 );
                 view.can_recalibrate_joint = matches!(source, ReviewSource::Saved);
                 view.recalibrating_joint = source.joint();
-                view.joints = MOTOR_NAMES
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, name)| {
-                        let joint = draft.joints[index];
-                        JointReading {
-                            name,
-                            position_radians: joint
-                                .position(self.positions[index], self.snapshot.offsets[index]),
-                            range_min: joint.range_min,
-                            range_max: joint.range_max,
-                            sign: joint.sign,
-                            moving: false,
-                            offset_radians: joint.offset,
-                        }
-                    })
-                    .collect();
-                let closed = draft.gripper.closed_position_radians;
-                let open = draft.gripper.open_position_radians;
-                view.gripper_opening = ((view.joints[GRIPPER].position_radians - closed)
-                    / (open - closed))
-                    .clamp(0.0, 1.0);
+                let (joints, gripper_opening) =
+                    draft.preview(self.positions, self.snapshot.offsets);
+                view.joints = Vec::from(joints);
+                view.gripper_opening = gripper_opening;
             }
         }
         view

@@ -27,25 +27,17 @@ fn calibration_mapping_requires_every_motor_and_valid_ranges() -> anyhow::Result
         .collect();
     let result = (|| -> anyhow::Result<()> {
         std::fs::write(&path, serde_json::to_vec(&complete)?)?;
-        MotorIds::default().validate_calibration_mapping(&path)?;
+        MotorIds::default().load_named_calibration(&path)?;
 
         let mut incomplete = complete.clone();
         incomplete.remove("gripper");
         std::fs::write(&path, serde_json::to_vec(&incomplete)?)?;
-        assert!(
-            MotorIds::default()
-                .validate_calibration_mapping(&path)
-                .is_err()
-        );
+        assert!(MotorIds::default().load_named_calibration(&path).is_err());
 
         let mut invalid = complete;
         invalid["gripper"]["range_max"] = json!(4096);
         std::fs::write(&path, serde_json::to_vec(&invalid)?)?;
-        assert!(
-            MotorIds::default()
-                .validate_calibration_mapping(&path)
-                .is_err()
-        );
+        assert!(MotorIds::default().load_named_calibration(&path).is_err());
         Ok(())
     })();
     std::fs::remove_file(path)?;

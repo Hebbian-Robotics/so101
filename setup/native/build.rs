@@ -28,7 +28,7 @@ fn append_assets(directory: &Path, root: &Path, generated: &mut String) -> std::
 
 fn main() -> std::io::Result<()> {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").map_err(std::io::Error::other)?;
-    let web = Path::new(&manifest).join("../src/so101_setup/assets/web");
+    let web = Path::new(&manifest).join("../assets/web");
     println!("cargo:rerun-if-changed={}", web.display());
     if !web.join("index.html").is_file() {
         return Err(std::io::Error::other(

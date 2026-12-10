@@ -14,7 +14,7 @@ Apache-2.0; see LICENSE.txt. Meshes are decimated display geometry and URDF mesh
 paths are flattened. Model coordinates require per-arm physical verification.
 
 Their Apache-2.0 license is preserved in
-setup/src/so101_setup/assets/robot/so101/LICENSE.txt.
+setup/assets/robot/so101/LICENSE.txt.
 Built browser artifacts include THIRD_PARTY_NOTICES.txt for runtime dependencies.
 
 Optional soft-gripper and camera-mount reference CAD:

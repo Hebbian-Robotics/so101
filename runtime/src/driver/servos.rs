@@ -11,6 +11,7 @@ use crate::numeric;
 use crate::telemetry::{EnvironmentConfirmation, Feedback, Reconnection};
 
 use super::bus::{ServoBus, StateBlock};
+use super::environment::{EnvironmentHistory, EnvironmentLimits, EnvironmentSample};
 #[cfg(feature = "os-serial-ports")]
 use super::serial::SerialBus;
 use super::units::{VelocityEstimator, describe_alarms, radians_to_steps, steps_to_radians};
@@ -23,14 +24,6 @@ const RECOVERY_HOLD_TOLERANCE_RADIANS: f64 = 0.02;
 /// it every few cycles. A servo that trips on a fault reports it in the block's
 /// status byte every cycle; this only catches a silent loss such as a power dip.
 pub(super) const TORQUE_READ_INTERVAL: Duration = Duration::from_millis(100);
-
-/// Require three hot cycles out of the latest four, including the current cycle.
-const TEMPERATURE_WINDOW_MASK: u8 = 0b1111;
-const TEMPERATURE_CONFIRMATION_CYCLES: u32 = 3;
-const VOLTAGE_CONFIRMATION_SAMPLES: u8 = 3;
-/// A reading this far beyond a configured limit is not treated as marginal.
-const SEVERE_TEMPERATURE_MARGIN_CELSIUS: f64 = 5.0;
-const SEVERE_VOLTAGE_MARGIN_VOLTS: f64 = 1.0;
 
 fn checked_goal(radians: f64, motor: &FeetechMotor) -> anyhow::Result<i64> {
     ensure!(
@@ -47,20 +40,9 @@ fn checked_goal(radians: f64, motor: &FeetechMotor) -> anyhow::Result<i64> {
     Ok(goal)
 }
 
-#[derive(Default)]
-struct EnvironmentReadings {
-    high_temperature_history: u8,
-    low_voltage: u8,
-    high_voltage: u8,
-}
-
-fn confirmed_excursion(counter: &mut u8, outside: bool, severe: bool) -> bool {
-    if !outside {
-        *counter = 0;
-        return false;
-    }
-    *counter = counter.saturating_add(1);
-    severe || *counter >= VOLTAGE_CONFIRMATION_SAMPLES
+enum TorqueMonitoring {
+    Inactive,
+    Active { last_read: Option<Instant> },
 }
 
 pub struct Servos<B: ServoBus> {
@@ -70,14 +52,13 @@ pub struct Servos<B: ServoBus> {
     arm_ids: Vec<u8>,
     driven_ids: Vec<u8>,
     all_ids: Vec<u8>,
-    last_torque_read: Option<Instant>,
     velocity_estimator: VelocityEstimator,
-    environment_readings: Vec<EnvironmentReadings>,
+    environment_readings: Vec<EnvironmentHistory>,
     /// The goals of the last command, kept so the next one reuses the buffer.
     goal_steps: Vec<i64>,
     started: Instant,
     /// Set once torque is on: a servo that loses it mid-motion is a fault.
-    expect_torque: bool,
+    torque_monitoring: TorqueMonitoring,
 }
 
 #[cfg(feature = "os-serial-ports")]
@@ -120,15 +101,14 @@ impl<B: ServoBus> Servos<B> {
             position_mode,
             velocity_estimator: VelocityEstimator::new(arm_ids.len()),
             environment_readings: (0..driven_ids.len())
-                .map(|_| EnvironmentReadings::default())
+                .map(|_| EnvironmentHistory::default())
                 .collect(),
             goal_steps: Vec::with_capacity(arm_ids.len()),
             arm_ids,
             driven_ids,
             all_ids,
-            last_torque_read: None,
             started: Instant::now(),
-            expect_torque: false,
+            torque_monitoring: TorqueMonitoring::Inactive,
         })
     }
 
@@ -310,68 +290,41 @@ impl<B: ServoBus> Servos<B> {
         let any_alarm = blocks
             .iter()
             .any(|block| block.status != 0 || block.packet_status != 0);
+        let limits = EnvironmentLimits::from(&self.config);
         for (index, motor_id) in self.driven_ids.iter().copied().enumerate() {
-            let initial = blocks[index];
-            let initial_temperature = numeric::register_value(initial.temperature);
-            let initial_voltage = numeric::register_value(initial.voltage) / 10.0;
-            feedback.temperatures_celsius.push(initial_temperature);
-            feedback.voltages_volts.push(initial_voltage);
-            let severe_temperature = initial_temperature
-                >= self.config.max_temperature_celsius + SEVERE_TEMPERATURE_MARGIN_CELSIUS;
-            let severe_low_voltage =
-                initial_voltage <= self.config.min_voltage_volts - SEVERE_VOLTAGE_MARGIN_VOLTS;
-            let severe_high_voltage =
-                initial_voltage >= self.config.max_voltage_volts + SEVERE_VOLTAGE_MARGIN_VOLTS;
-            let followup = if !any_alarm
-                && (severe_temperature || severe_low_voltage || severe_high_voltage)
-            {
+            let initial = EnvironmentSample::from(blocks[index]);
+            feedback.temperatures_celsius.push(initial.temperature);
+            feedback.voltages_volts.push(initial.voltage);
+            let followup = if !any_alarm && limits.needs_confirmation(initial) {
                 let confirmation = self.bus.read_state_block(&[motor_id])?;
                 ensure!(
                     confirmation.len() == 1,
                     "Motor {motor_id}: confirmation returned {} state blocks",
                     confirmation.len()
                 );
-                let reading = confirmation[0];
+                let block = confirmation[0];
+                let sample = EnvironmentSample::from(block);
                 feedback
                     .environment_confirmations
                     .push(EnvironmentConfirmation {
                         motor_id,
-                        temperature_celsius: numeric::register_value(reading.temperature),
-                        voltage_volts: numeric::register_value(reading.voltage) / 10.0,
-                        status: reading.status,
-                        packet_status: reading.packet_status,
+                        temperature_celsius: sample.temperature,
+                        voltage_volts: sample.voltage,
+                        status: block.status,
+                        packet_status: block.packet_status,
                     });
-                Some(reading)
+                Some(sample)
             } else {
                 None
             };
-            let evaluated = followup.unwrap_or(initial);
-            let alarm = initial.status
-                | i64::from(initial.packet_status)
-                | evaluated.status
-                | i64::from(evaluated.packet_status);
-            let temperature = numeric::register_value(evaluated.temperature);
-            let voltage = numeric::register_value(evaluated.voltage) / 10.0;
-            let readings = &mut self.environment_readings[index];
-            // An immediate re-read contributes to the same cycle as the initial read.
-            let above_temperature_limit = temperature > self.config.max_temperature_celsius;
-            readings.high_temperature_history = ((readings.high_temperature_history << 1)
-                | u8::from(above_temperature_limit))
-                & TEMPERATURE_WINDOW_MASK;
-            let overheated = above_temperature_limit
-                && readings.high_temperature_history.count_ones()
-                    >= TEMPERATURE_CONFIRMATION_CYCLES;
-            let low_voltage = confirmed_excursion(
-                &mut readings.low_voltage,
-                voltage < self.config.min_voltage_volts,
-                severe_low_voltage && voltage < self.config.min_voltage_volts,
-            );
-            let high_voltage = confirmed_excursion(
-                &mut readings.high_voltage,
-                voltage > self.config.max_voltage_volts,
-                severe_high_voltage && voltage > self.config.max_voltage_volts,
-            );
-            if low_voltage || high_voltage {
+            let (next_history, outcome) =
+                self.environment_readings[index].observe(&limits, initial, followup);
+            self.environment_readings[index] = next_history;
+            let temperature = outcome.temperature;
+            let voltage = outcome.voltage;
+            let alarm = outcome.alarm;
+            let overheated = outcome.overheated;
+            if outcome.voltage_fault {
                 faults.push(format!(
                     "{motor_id}: supply voltage {voltage:.1}V outside configured limits"
                 ));
@@ -401,16 +354,17 @@ impl<B: ServoBus> Servos<B> {
     fn read_state_into(&mut self, feedback: &mut Feedback) -> anyhow::Result<()> {
         // Torque is outside the live block, so it is checked every few cycles;
         // the block comes last so its position is the freshest measurement.
-        let torque = if self.expect_torque
-            && self
-                .last_torque_read
-                .is_none_or(|read| read.elapsed() >= TORQUE_READ_INTERVAL)
-        {
-            let torque = self.torque_enabled()?;
-            self.last_torque_read = Some(Instant::now());
-            Some(torque)
-        } else {
-            None
+        let torque = match self.torque_monitoring {
+            TorqueMonitoring::Active { last_read }
+                if last_read.is_none_or(|read| read.elapsed() >= TORQUE_READ_INTERVAL) =>
+            {
+                let torque = self.torque_enabled()?;
+                self.torque_monitoring = TorqueMonitoring::Active {
+                    last_read: Some(Instant::now()),
+                };
+                Some(torque)
+            }
+            TorqueMonitoring::Active { .. } | TorqueMonitoring::Inactive => None,
         };
         let blocks = self.bus.read_state_block(&self.driven_ids)?;
         ensure!(
@@ -602,8 +556,7 @@ impl<B: ServoBus> Servos<B> {
                 motor.id
             );
         }
-        self.expect_torque = true;
-        self.last_torque_read = None;
+        self.torque_monitoring = TorqueMonitoring::Active { last_read: None };
         Ok(confirmed)
     }
     /// Read fresh hardware feedback into new buffers.
@@ -705,8 +658,7 @@ impl<B: ServoBus> Servos<B> {
             );
         }
         self.bus.set_torque(&self.driven_ids, true)?;
-        self.expect_torque = true;
-        self.last_torque_read = None;
+        self.torque_monitoring = TorqueMonitoring::Active { last_read: None };
         Ok(())
     }
 
@@ -716,11 +668,10 @@ impl<B: ServoBus> Servos<B> {
     pub fn reconnect(&mut self) -> Reconnection {
         let reconnection = self.bus.reconnect();
         if matches!(reconnection, Reconnection::Restored) {
-            self.expect_torque = false;
-            self.last_torque_read = None;
+            self.torque_monitoring = TorqueMonitoring::Inactive;
             self.velocity_estimator = VelocityEstimator::new(self.arm_ids.len());
             self.environment_readings
-                .fill_with(EnvironmentReadings::default);
+                .fill_with(EnvironmentHistory::default);
         }
         reconnection
     }
@@ -736,8 +687,7 @@ impl<B: ServoBus> Servos<B> {
             torque.len() == self.all_ids.len() && torque.iter().all(|value| *value == 0),
             "Cannot confirm torque off for every motor; the arm may still be powered"
         );
-        self.expect_torque = false;
-        self.last_torque_read = None;
+        self.torque_monitoring = TorqueMonitoring::Inactive;
         Ok(())
     }
 }
