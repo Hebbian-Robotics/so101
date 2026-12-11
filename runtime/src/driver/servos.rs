@@ -611,6 +611,15 @@ impl<B: ServoBus> Servos<B> {
             .write(&[gripper.motor.id], "goal_position", &[goal])
     }
 
+    /// Check the motor configuration and observe the current torque and feedback.
+    ///
+    /// # Errors
+    /// The bus failed or the motor configuration differs from the profile.
+    pub fn inspect_startup(&mut self) -> anyhow::Result<crate::telemetry::RecoveryObservation> {
+        self.check_motor_configuration()?;
+        self.observe_recovery()
+    }
+
     /// Check the servos before any torque: torque off, the arm's calibration and
     /// position-loop gains on the servos as the profile expects, position mode,
     /// supply voltage, motor temperature, and no alarm.
