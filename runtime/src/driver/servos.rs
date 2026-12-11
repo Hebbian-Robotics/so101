@@ -154,7 +154,7 @@ impl<B: ServoBus> Servos<B> {
             .collect()
     }
 
-    fn check_motor_configuration(&mut self) -> anyhow::Result<()> {
+    fn check_motor_profile(&mut self) -> anyhow::Result<()> {
         let motors: Vec<FeetechMotor> = self.driven_motors().cloned().collect();
         let expected_calibration = [
             (
@@ -206,6 +206,11 @@ impl<B: ServoBus> Servos<B> {
                 );
             }
         }
+        Ok(())
+    }
+
+    fn check_motor_configuration(&mut self) -> anyhow::Result<()> {
+        self.check_motor_profile()?;
         let voltages: Vec<f64> = self
             .read_driven("present_voltage")?
             .iter()
@@ -609,6 +614,16 @@ impl<B: ServoBus> Servos<B> {
         let goal = checked_goal(angle, &gripper.motor)?;
         self.bus
             .write(&[gripper.motor.id], "goal_position", &[goal])
+    }
+
+    /// Check the motor configuration and observe the current torque and feedback.
+    /// Readable health problems are returned in the observation.
+    ///
+    /// # Errors
+    /// The bus failed or the motor configuration differs from the profile.
+    pub fn inspect_startup(&mut self) -> anyhow::Result<crate::telemetry::RecoveryObservation> {
+        self.check_motor_profile()?;
+        self.observe_recovery()
     }
 
     /// Check the servos before any torque: torque off, the arm's calibration and
