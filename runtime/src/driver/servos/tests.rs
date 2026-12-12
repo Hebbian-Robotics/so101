@@ -5,11 +5,9 @@ use std::f64::consts::PI;
 
 use anyhow::bail;
 
-use super::bus::{ServoBus, StateBlock};
-use super::servos::Servos;
-use super::servos::TORQUE_READ_INTERVAL;
-use super::units::VelocityEstimator;
+use super::{Servos, TORQUE_READ_INTERVAL};
 use crate::config::{FeetechConfig, FeetechGripper, FeetechMotor, Gains, MotorCalibration};
+use crate::driver::{ServoBus, StateBlock};
 use crate::telemetry::Reconnection;
 
 fn motor(id: u8, sign: i32) -> FeetechMotor {
@@ -559,18 +557,6 @@ fn a_bus_that_stops_answering_is_a_plant_error() {
     let mut bus = FakeBus::healthy();
     bus.fail_reads = true;
     assert!(servos(bus).read_feedback().is_err());
-}
-
-#[test]
-fn velocity_follows_motion_and_ignores_samples_too_close_together() {
-    let mut estimator = VelocityEstimator::new(1);
-    estimator.update(&[0.0], 0.0);
-    let early = estimator.update(&[1.0], 0.005);
-    assert!(early[0].abs() < 1e-12);
-    let moving = estimator.update(&[0.1], 0.1);
-    assert!(moving[0] > 0.0);
-    let stale = estimator.update(&[5.0], 1.0);
-    assert!(stale[0].abs() < 1e-12);
 }
 
 #[test]

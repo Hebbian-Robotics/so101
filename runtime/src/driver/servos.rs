@@ -23,7 +23,7 @@ const RECOVERY_HOLD_TOLERANCE_RADIANS: f64 = 0.02;
 /// `Torque_Enable` is not in the state block, so it costs its own round trip: read
 /// it every few cycles. A servo that trips on a fault reports it in the block's
 /// status byte every cycle; this only catches a silent loss such as a power dip.
-pub(super) const TORQUE_READ_INTERVAL: Duration = Duration::from_millis(100);
+const TORQUE_READ_INTERVAL: Duration = Duration::from_millis(100);
 
 fn checked_goal(radians: f64, motor: &FeetechMotor) -> anyhow::Result<i64> {
     ensure!(
@@ -46,7 +46,7 @@ enum TorqueMonitoring {
 }
 
 pub struct Servos<B: ServoBus> {
-    pub(super) bus: B,
+    bus: B,
     config: ValidatedFeetechConfig,
     position_mode: i64,
     arm_ids: Vec<u8>,
@@ -706,3 +706,11 @@ impl<B: ServoBus> Servos<B> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "Test assertions fail immediately on unexpected outcomes"
+)]
+mod tests;

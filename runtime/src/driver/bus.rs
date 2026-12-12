@@ -15,9 +15,9 @@ use crate::telemetry::Reconnection;
 
 /// A read whose reply is lost or corrupted is asked again this many times before
 /// the bus counts as failed; one dropped packet should not end a motion.
-pub(super) const READ_RETRIES: u32 = 1;
-pub(super) const WRITE_RETRIES: u32 = 1;
-pub(super) const TORQUE_RETRIES: u32 = 3;
+const READ_RETRIES: u32 = 1;
+const WRITE_RETRIES: u32 = 1;
+const TORQUE_RETRIES: u32 = 3;
 
 /// The registers of the servos on one bus, by name. A bus that fails cannot be
 /// recovered from inside the loop, so failures are opaque errors with context.
@@ -97,7 +97,7 @@ impl BusTiming {
 type RustypotResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// How often the port of a lost bus is opened again.
-pub(super) const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
 /// A reconnection running on its own thread, so no cycle waits on a port that
 /// may take a timeout per silent motor to answer.
