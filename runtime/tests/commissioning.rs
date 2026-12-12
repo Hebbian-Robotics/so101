@@ -211,10 +211,15 @@ fn calibration_keeps_physical_sweeps_when_remapped_and_saves_runtime_files() -> 
     reopened.finish_sweep()?;
     assert!(reopened.edit(1, Some(0.02)).is_err());
     reopened.edit(0, Some(0.02))?;
+    std::fs::write(
+        files.directory().join("servo-overrides.toml"),
+        "maximum_acceleration = 100\n",
+    )?;
     let before = bus.registers();
     reopened.save()?;
     let after = bus.registers();
     assert_eq!(after["p_coefficient"], before["p_coefficient"]);
+    assert_eq!(after["maximum_acceleration"], [254; 6]);
     assert_eq!(after["homing_offset"][..5], before["homing_offset"][..5]);
     assert_eq!(after["lock"], before["lock"]);
 
@@ -237,6 +242,77 @@ fn calibration_keeps_physical_sweeps_when_remapped_and_saves_runtime_files() -> 
             .contains("previous save did not finish")
     );
     Ok(())
+}
+
+#[test]
+fn full_save_applies_only_requested_overrides_to_the_mapped_motors() -> Result<()> {
+    for (overrides, acceleration, torque, current) in [
+        (None, 254, 500, 250),
+        (Some("maximum_acceleration = 100"), 100, 500, 250),
+        (
+            Some("gripper_max_torque_limit = 450\ngripper_protection_current = 310"),
+            254,
+            450,
+            310,
+        ),
+    ] {
+        let root = Files::new()?;
+        let bus = MemoryBus::new();
+        let mut session = review_with_overrides(&root, &bus, overrides)?;
+        session.save()?;
+        let override_path = session.files.directory().join("servo-overrides.toml");
+        assert_eq!(override_path.try_exists()?, overrides.is_some());
+        let registers = bus.registers();
+        assert_eq!(registers["maximum_acceleration"], [acceleration; 6]);
+        assert_eq!(
+            registers["max_torque_limit"],
+            [torque, 1000, 1000, 1000, 1000, 1000]
+        );
+        assert_eq!(registers["protection_current"], [current, 0, 0, 0, 0, 0]);
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_overrides_stop_a_full_save_before_registers_or_calibration_change() -> Result<()> {
+    for overrides in ["gripper_protection_current = 311", "p_coefficient = 8"] {
+        let root = Files::new()?;
+        let bus = MemoryBus::new();
+        let mut session = review_with_overrides(&root, &bus, Some(overrides))?;
+        let before = bus.registers();
+        let error = session
+            .save()
+            .err()
+            .with_context(|| format!("Accepted {overrides}"))?;
+        assert!(
+            error.to_string().contains("servo-overrides.toml"),
+            "{error:#}"
+        );
+        assert_eq!(bus.registers(), before);
+        assert!(!session.files.calibration_path().exists());
+        assert!(!session.files.directory().join("setup.toml").exists());
+    }
+    Ok(())
+}
+
+fn review_with_overrides(
+    root: &Files,
+    bus: &MemoryBus,
+    overrides: Option<&str>,
+) -> Result<Session<MemoryBus>> {
+    let files = root.arm()?;
+    if let Some(overrides) = overrides {
+        std::fs::create_dir_all(files.directory())?;
+        std::fs::write(files.directory().join("servo-overrides.toml"), overrides)?;
+    }
+    let mut session = Session::connect(bus.clone(), files)?;
+    session.start_sweep(None)?;
+    session.remap(MotorIds::from_joint_order([6, 5, 4, 3, 2, 1])?)?;
+    bus.set("present_position", [2300; 6]);
+    session.sample()?;
+    bus.set("present_position", [800; 6]);
+    session.finish_sweep()?;
+    Ok(session)
 }
 
 #[test]

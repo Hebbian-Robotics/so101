@@ -42,6 +42,14 @@ fn config() -> FeetechConfig {
     }
 }
 
+#[derive(Debug)]
+struct TorqueChange {
+    motor_id: u8,
+    enabled: bool,
+    goal_position: i64,
+    torque_limit: Option<i64>,
+}
+
 /// A bus of three healthy servos at rest at the calibration pose.
 struct FakeBus {
     registers: HashMap<(u8, String), i64>,
@@ -49,12 +57,10 @@ struct FakeBus {
     goal_error: i64,
     /// A motor continues moving after the hold goal was written.
     drift_after_goal: Option<(u8, i64)>,
-    torque_changes: Vec<(Vec<u8>, bool)>,
+    torque_changes: Vec<TorqueChange>,
     fail_reads: bool,
     /// Replies carry one value fewer than asked for, as a bus that dropped a motor.
     short_replies: bool,
-    /// Bus read transactions so far.
-    transactions: usize,
     confirmation_override: Option<(u8, i64, i64)>,
     fail_confirmation: bool,
 }
@@ -92,7 +98,6 @@ impl FakeBus {
             torque_changes: Vec::new(),
             fail_reads: false,
             short_replies: false,
-            transactions: 0,
             confirmation_override: None,
             fail_confirmation: false,
         }
@@ -108,7 +113,6 @@ impl ServoBus for FakeBus {
         if self.fail_reads {
             bail!("no answer");
         }
-        self.transactions += 1;
         if ids.len() == 1 && self.fail_confirmation {
             bail!("confirmation failed");
         }
@@ -142,7 +146,6 @@ impl ServoBus for FakeBus {
         if self.fail_reads {
             bail!("no answer");
         }
-        self.transactions += 1;
         let served = ids.len() - usize::from(self.short_replies);
         Ok(ids[..served]
             .iter()
@@ -177,9 +180,17 @@ impl ServoBus for FakeBus {
     }
 
     fn set_torque(&mut self, ids: &[u8], enabled: bool) -> anyhow::Result<()> {
-        self.torque_changes.push((ids.to_vec(), enabled));
-        for id in ids {
-            self.set(*id, "torque_enable", i64::from(enabled));
+        for &motor_id in ids {
+            self.torque_changes.push(TorqueChange {
+                motor_id,
+                enabled,
+                goal_position: self.registers[&(motor_id, "goal_position".into())],
+                torque_limit: self
+                    .registers
+                    .get(&(motor_id, "torque_limit".into()))
+                    .copied(),
+            });
+            self.set(motor_id, "torque_enable", i64::from(enabled));
         }
         Ok(())
     }
@@ -355,7 +366,11 @@ fn approved_recovery_enables_only_unpowered_motors_after_checks() {
     let mut arm = servos(bus);
     let observation = arm.enable_recovery(0.02).unwrap();
     assert!(observation.motor_torque.iter().all(|(_, enabled)| *enabled));
-    assert_eq!(arm.bus.torque_changes, vec![(vec![2], true)]);
+    assert_eq!(arm.bus.torque_changes.len(), 1);
+    let change = &arm.bus.torque_changes[0];
+    assert_eq!(change.motor_id, 2);
+    assert!(change.enabled);
+    assert_eq!(change.goal_position, 2047);
 
     let mut bus = FakeBus::healthy();
     bus.set(1, "torque_enable", 1);
@@ -418,10 +433,25 @@ fn enabling_holds_every_motor_at_its_present_position_then_turns_torque_on() {
     bus.set(3, "present_position", 1900);
     let mut arm = servos(bus);
     arm.enable().unwrap();
-    assert_eq!(arm.bus.registers[&(1, "goal_position".into())], 2100);
-    assert_eq!(arm.bus.registers[&(3, "goal_position".into())], 1900);
+    assert_eq!(arm.bus.torque_changes.len(), 3);
+    for (motor_id, position) in [(1, 2100), (2, 2047), (3, 1900)] {
+        let change = arm
+            .bus
+            .torque_changes
+            .iter()
+            .find(|change| change.motor_id == motor_id)
+            .unwrap();
+        assert!(change.enabled, "{change:?}");
+        assert_eq!(change.goal_position, position);
+        assert_eq!(
+            arm.bus.registers[&(motor_id, "goal_position".into())],
+            position
+        );
+        if motor_id == 3 {
+            assert_eq!(change.torque_limit, Some(500));
+        }
+    }
     assert_eq!(arm.bus.registers[&(3, "torque_limit".into())], 500);
-    assert_eq!(arm.bus.torque_changes, vec![(vec![1, 2, 3], true)]);
 }
 
 #[test]
