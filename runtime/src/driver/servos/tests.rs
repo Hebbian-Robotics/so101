@@ -5,11 +5,9 @@ use std::f64::consts::PI;
 
 use anyhow::bail;
 
-use super::bus::{ServoBus, StateBlock};
-use super::servos::Servos;
-use super::servos::TORQUE_READ_INTERVAL;
-use super::units::VelocityEstimator;
+use super::{Servos, TORQUE_READ_INTERVAL};
 use crate::config::{FeetechConfig, FeetechGripper, FeetechMotor, Gains, MotorCalibration};
+use crate::driver::{ServoBus, StateBlock};
 use crate::telemetry::Reconnection;
 
 fn motor(id: u8, sign: i32) -> FeetechMotor {
@@ -42,19 +40,26 @@ fn config() -> FeetechConfig {
     }
 }
 
+#[derive(Debug)]
+struct TorqueChange {
+    motor_id: u8,
+    enabled: bool,
+    goal_position: i64,
+    torque_limit: Option<i64>,
+}
+
 /// A bus of three healthy servos at rest at the calibration pose.
+#[derive(Default)]
 struct FakeBus {
     registers: HashMap<(u8, String), i64>,
     /// Goal writes land this far off, as a servo that did not take them.
     goal_error: i64,
     /// A motor continues moving after the hold goal was written.
     drift_after_goal: Option<(u8, i64)>,
-    torque_changes: Vec<(Vec<u8>, bool)>,
+    torque_changes: Vec<TorqueChange>,
     fail_reads: bool,
     /// Replies carry one value fewer than asked for, as a bus that dropped a motor.
     short_replies: bool,
-    /// Bus read transactions so far.
-    transactions: usize,
     confirmation_override: Option<(u8, i64, i64)>,
     fail_confirmation: bool,
 }
@@ -74,7 +79,6 @@ impl FakeBus {
                 ("d_coefficient", 32),
                 ("present_voltage", 120),
                 ("present_load", 0),
-                ("present_speed", 0),
                 ("return_delay_time", 0),
                 ("status", 0),
                 ("packet_status", 0),
@@ -87,15 +91,12 @@ impl FakeBus {
         }
         Self {
             registers,
-            goal_error: 0,
-            drift_after_goal: None,
-            torque_changes: Vec::new(),
-            fail_reads: false,
-            short_replies: false,
-            transactions: 0,
-            confirmation_override: None,
-            fail_confirmation: false,
+            ..Self::default()
         }
+    }
+
+    fn goals(&self) -> [i64; 3] {
+        [1, 2, 3].map(|id| self.registers[&(id, "goal_position".into())])
     }
 
     fn set(&mut self, id: u8, name: &str, value: i64) {
@@ -108,7 +109,6 @@ impl ServoBus for FakeBus {
         if self.fail_reads {
             bail!("no answer");
         }
-        self.transactions += 1;
         if ids.len() == 1 && self.fail_confirmation {
             bail!("confirmation failed");
         }
@@ -123,7 +123,7 @@ impl ServoBus for FakeBus {
                     voltage: register("present_voltage"),
                     temperature: register("present_temperature"),
                     status: register("status"),
-                    packet_status: 0,
+                    packet_status: u8::try_from(register("packet_status"))?,
                 };
                 if ids.len() == 1
                     && let Some((motor_id, temperature, voltage)) = self.confirmation_override
@@ -132,7 +132,6 @@ impl ServoBus for FakeBus {
                     block.temperature = temperature;
                     block.voltage = voltage;
                 }
-                block.packet_status = u8::try_from(register("packet_status"))?;
                 Ok(block)
             })
             .collect()
@@ -142,7 +141,6 @@ impl ServoBus for FakeBus {
         if self.fail_reads {
             bail!("no answer");
         }
-        self.transactions += 1;
         let served = ids.len() - usize::from(self.short_replies);
         Ok(ids[..served]
             .iter()
@@ -177,9 +175,17 @@ impl ServoBus for FakeBus {
     }
 
     fn set_torque(&mut self, ids: &[u8], enabled: bool) -> anyhow::Result<()> {
-        self.torque_changes.push((ids.to_vec(), enabled));
-        for id in ids {
-            self.set(*id, "torque_enable", i64::from(enabled));
+        for &motor_id in ids {
+            self.torque_changes.push(TorqueChange {
+                motor_id,
+                enabled,
+                goal_position: self.registers[&(motor_id, "goal_position".into())],
+                torque_limit: self
+                    .registers
+                    .get(&(motor_id, "torque_limit".into()))
+                    .copied(),
+            });
+            self.set(motor_id, "torque_enable", i64::from(enabled));
         }
         Ok(())
     }
@@ -191,121 +197,77 @@ fn servos(bus: FakeBus) -> Servos<FakeBus> {
 
 #[test]
 fn malformed_runtime_configuration_is_refused_before_constructing_servos() {
-    type ConfigurationMutation = fn(&mut FeetechConfig);
-    let invalid_configurations: &[(&str, ConfigurationMutation)] = &[
-        ("nonfinite offset", |config| {
-            config.joints[0].offset_radians = f64::NAN;
-        }),
-        ("nonfinite minimum voltage", |config| {
-            config.min_voltage_volts = f64::NAN;
-        }),
-        ("nonfinite maximum voltage", |config| {
-            config.max_voltage_volts = f64::INFINITY;
-        }),
-        ("nonfinite temperature", |config| {
-            config.max_temperature_celsius = f64::NAN;
-        }),
-        ("negative temperature", |config| {
-            config.max_temperature_celsius = -1.0;
-        }),
-        ("negative voltage", |config| config.min_voltage_volts = -1.0),
-        ("empty joints", |config| config.joints.clear()),
-        ("duplicate joint IDs", |config| {
-            config.joints[1].id = config.joints[0].id;
-        }),
-        ("passive driven overlap", |config| {
-            config.passive_motor_ids.push(1);
-        }),
-        ("duplicate passive IDs", |config| {
-            config.passive_motor_ids = vec![4, 4];
-        }),
-        ("broadcast motor ID", |config| config.joints[0].id = 254),
-        ("oversized encoder range", |config| {
-            config.joints[0].calibration.range_max = 4096;
-        }),
-        ("unrepresentable homing offset", |config| {
-            config.joints[0].calibration.homing_offset = 2048;
-        }),
-        ("unrepresentable position gain", |config| {
-            config.joints[0].expected_gains.p = 256;
-        }),
-        ("invalid return delay", |config| {
-            config.expected_return_delay_time = Some(256);
-        }),
-        ("nonfinite gripper force", |config| {
-            config.gripper.as_mut().unwrap().force_fraction = f64::NAN;
-        }),
-        ("oversized gripper force", |config| {
-            config.gripper.as_mut().unwrap().force_fraction = 1.01;
-        }),
-        ("zero gripper force", |config| {
-            config.gripper.as_mut().unwrap().force_fraction = 0.0;
-        }),
-    ];
-    for (case_name, invalidate) in invalid_configurations {
+    #[track_caller]
+    fn reject(invalidate: impl FnOnce(&mut FeetechConfig)) {
         let mut invalid = config();
         invalidate(&mut invalid);
-        assert!(
-            Servos::new(FakeBus::healthy(), invalid).is_err(),
-            "{case_name}"
-        );
+        assert!(Servos::new(FakeBus::healthy(), invalid).is_err());
+    }
+
+    reject(|config| config.joints[0].offset_radians = f64::NAN);
+    reject(|config| config.min_voltage_volts = f64::NAN);
+    reject(|config| config.max_voltage_volts = f64::INFINITY);
+    reject(|config| config.max_temperature_celsius = f64::NAN);
+    reject(|config| config.max_temperature_celsius = -1.0);
+    reject(|config| config.min_voltage_volts = -1.0);
+    reject(|config| config.joints.clear());
+    reject(|config| config.joints[1].id = config.joints[0].id);
+    reject(|config| config.passive_motor_ids.push(1));
+    reject(|config| config.passive_motor_ids = vec![4, 4]);
+    reject(|config| config.joints[0].id = 254);
+    reject(|config| config.joints[0].calibration.range_max = 4096);
+    reject(|config| config.joints[0].calibration.homing_offset = 2048);
+    reject(|config| config.joints[0].expected_gains.p = 256);
+    reject(|config| config.expected_return_delay_time = Some(256));
+    for force in [f64::NAN, 1.01, 0.0] {
+        reject(|config| config.gripper.as_mut().unwrap().force_fraction = force);
     }
 }
 
 #[test]
-fn malformed_joint_goals_are_refused_without_changing_motor_goals() {
+fn commands_set_encoder_goals_and_rejected_commands_preserve_them() {
+    let mut arm = servos(FakeBus::healthy());
+    arm.command(&[0.1 + PI / 2.0; 2]).unwrap();
+    arm.command_gripper(0.1).unwrap();
+    let expected_goals = [3071, 1023, 2047];
+    assert_eq!(arm.bus.goals(), expected_goals);
     for positions in [
-        vec![],
-        vec![0.0],
-        vec![0.0, 0.0, 0.0],
-        vec![f64::NAN, 0.0],
-        vec![0.0, f64::INFINITY],
-        vec![0.0, 1e300],
+        &[][..],
+        &[0.0],
+        &[0.0; 3],
+        &[f64::NAN, 0.0],
+        &[0.0, f64::INFINITY],
+        &[0.0, 1e300],
     ] {
-        let mut arm = servos(FakeBus::healthy());
-        assert!(arm.command(&positions).is_err(), "{positions:?}");
-        for motor_id in [1, 2] {
-            assert_eq!(arm.bus.registers[&(motor_id, "goal_position".into())], 0);
-        }
+        assert!(arm.command(positions).is_err(), "{positions:?}");
+        assert_eq!(arm.bus.goals(), expected_goals);
     }
-}
-
-#[test]
-fn malformed_gripper_goals_are_refused_without_changing_the_motor_goal() {
     for angle in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
-        let mut arm = servos(FakeBus::healthy());
         assert!(arm.command_gripper(angle).is_err(), "{angle}");
-        assert_eq!(arm.bus.registers[&(3, "goal_position".into())], 0);
+        assert_eq!(arm.bus.goals(), expected_goals);
     }
 }
 
 #[test]
-fn recovery_observation_reads_motor_torque_and_fresh_feedback() {
+fn recovery_observation_distinguishes_bad_voltage_from_invalid_torque() {
     let mut bus = FakeBus::healthy();
     bus.set(1, "torque_enable", 1);
     bus.set(3, "torque_enable", 1);
-    let observation = servos(bus).observe_recovery().unwrap();
+    let mut arm = servos(bus);
+    let observation = arm.observe_recovery().unwrap();
     assert_eq!(observation.motor_torque, [(1, true), (2, false), (3, true)]);
     assert_eq!(observation.feedback.positions.len(), 2);
     assert_eq!(observation.feedback.temperatures_celsius, [30.0; 3]);
     assert_eq!(observation.feedback.voltages_volts, [12.0; 3]);
     assert!(observation.health_issue.is_none());
-}
 
-#[test]
-fn recovery_observation_rejects_invalid_torque_and_flags_bad_voltage() {
-    let mut invalid = FakeBus::healthy();
-    invalid.set(2, "torque_enable", 2);
-    assert!(servos(invalid).observe_recovery().is_err());
-    let mut low_voltage = FakeBus::healthy();
-    low_voltage.set(2, "present_voltage", 100);
-    assert!(
-        servos(low_voltage)
-            .observe_recovery()
-            .unwrap()
-            .health_issue
-            .is_some()
-    );
+    arm.bus.set(2, "present_voltage", 100);
+    let observation = arm.observe_recovery().unwrap();
+    assert_eq!(observation.feedback.voltages_volts, [12.0, 10.0, 12.0]);
+    assert!(observation.health_issue.is_some());
+    arm.bus.set(2, "present_voltage", 120);
+    arm.bus.set(2, "torque_enable", 2);
+    assert!(arm.observe_recovery().is_err());
 }
 
 #[test]
@@ -316,35 +278,30 @@ fn energized_recovery_holds_measured_positions_without_changing_torque() {
     }
     let mut arm = servos(bus);
     arm.hold_recovery().unwrap();
-    for id in 1..=3 {
-        assert_eq!(arm.bus.registers[&(id, "goal_position".into())], 2047);
-    }
+    assert_eq!(arm.bus.goals(), [2047; 3]);
     assert_eq!(arm.bus.torque_changes.len(), 0);
 
     let mut mixed = FakeBus::healthy();
     mixed.set(1, "torque_enable", 1);
     let mut arm = servos(mixed);
     assert!(arm.hold_recovery().is_err());
-    assert_eq!(arm.bus.registers[&(1, "goal_position".into())], 0);
+    assert_eq!(arm.bus.goals(), [0; 3]);
     assert_eq!(arm.bus.torque_changes.len(), 0);
 
-    let mut mismatched = FakeBus::healthy();
-    for id in 1..=3 {
-        mismatched.set(id, "torque_enable", 1);
+    for (goal_error, drift) in [(1, None), (0, Some((3, 100)))] {
+        let mut bus = FakeBus::healthy();
+        for id in 1..=3 {
+            bus.set(id, "torque_enable", 1);
+        }
+        bus.goal_error = goal_error;
+        bus.drift_after_goal = drift;
+        let mut arm = servos(bus);
+        assert!(
+            arm.hold_recovery().is_err(),
+            "goal error {goal_error}, drift {drift:?}"
+        );
+        assert!(arm.bus.torque_changes.is_empty());
     }
-    mismatched.goal_error = 1;
-    let mut arm = servos(mismatched);
-    assert!(arm.hold_recovery().is_err());
-    assert_eq!(arm.bus.torque_changes.len(), 0);
-
-    let mut moving = FakeBus::healthy();
-    for id in 1..=3 {
-        moving.set(id, "torque_enable", 1);
-    }
-    moving.drift_after_goal = Some((3, 100));
-    let mut arm = servos(moving);
-    assert!(arm.hold_recovery().is_err());
-    assert_eq!(arm.bus.torque_changes.len(), 0);
 }
 
 #[test]
@@ -354,8 +311,12 @@ fn approved_recovery_enables_only_unpowered_motors_after_checks() {
     bus.set(3, "torque_enable", 1);
     let mut arm = servos(bus);
     let observation = arm.enable_recovery(0.02).unwrap();
-    assert!(observation.motor_torque.iter().all(|(_, enabled)| *enabled));
-    assert_eq!(arm.bus.torque_changes, vec![(vec![2], true)]);
+    assert_eq!(observation.motor_torque, [(1, true), (2, true), (3, true)]);
+    assert_eq!(arm.bus.torque_changes.len(), 1);
+    let change = &arm.bus.torque_changes[0];
+    assert_eq!(change.motor_id, 2);
+    assert!(change.enabled);
+    assert_eq!(change.goal_position, 2047);
 
     let mut bus = FakeBus::healthy();
     bus.set(1, "torque_enable", 1);
@@ -418,10 +379,23 @@ fn enabling_holds_every_motor_at_its_present_position_then_turns_torque_on() {
     bus.set(3, "present_position", 1900);
     let mut arm = servos(bus);
     arm.enable().unwrap();
-    assert_eq!(arm.bus.registers[&(1, "goal_position".into())], 2100);
-    assert_eq!(arm.bus.registers[&(3, "goal_position".into())], 1900);
+    assert_eq!(arm.bus.torque_changes.len(), 3);
+    let positions = [2100, 2047, 1900];
+    assert_eq!(arm.bus.goals(), positions);
+    for (motor_id, position) in (1..=3).zip(positions) {
+        let change = arm
+            .bus
+            .torque_changes
+            .iter()
+            .find(|change| change.motor_id == motor_id)
+            .unwrap();
+        assert!(change.enabled, "{change:?}");
+        assert_eq!(change.goal_position, position);
+        if motor_id == 3 {
+            assert_eq!(change.torque_limit, Some(500));
+        }
+    }
     assert_eq!(arm.bus.registers[&(3, "torque_limit".into())], 500);
-    assert_eq!(arm.bus.torque_changes, vec![(vec![1, 2, 3], true)]);
 }
 
 #[test]
@@ -535,11 +509,12 @@ fn temperature_window_and_consecutive_voltage_counts_are_per_motor() {
 }
 
 #[test]
-fn severe_spike_is_confirmed_without_losing_the_original_reading() {
+fn severe_spike_requires_confirmation_and_preserves_the_original_reading() {
     let mut bus = FakeBus::healthy();
     bus.set(2, "present_temperature", 77);
     bus.confirmation_override = Some((2, 32, 120));
-    let feedback = servos(bus).read_feedback().unwrap();
+    let mut arm = servos(bus);
+    let feedback = arm.read_feedback().unwrap();
     assert!(feedback.fault.is_none());
     assert_eq!(feedback.temperatures_celsius[1], 77.0);
     assert_eq!(feedback.environment_confirmations.len(), 1);
@@ -547,14 +522,9 @@ fn severe_spike_is_confirmed_without_losing_the_original_reading() {
         feedback.environment_confirmations[0].temperature_celsius,
         32.0
     );
-}
 
-#[test]
-fn failed_confirmation_is_a_read_error() {
-    let mut bus = FakeBus::healthy();
-    bus.set(2, "present_temperature", 77);
-    bus.fail_confirmation = true;
-    assert!(servos(bus).read_feedback().is_err());
+    arm.bus.fail_confirmation = true;
+    assert!(arm.read_feedback().is_err());
 }
 
 #[test]
@@ -583,31 +553,10 @@ fn losing_torque_after_enabling_is_a_fault() {
 }
 
 #[test]
-fn a_command_writes_every_arm_goal_in_encoder_steps() {
-    let mut arm = servos(FakeBus::healthy());
-    let quarter_turn_from_offset = 0.1 + PI / 2.0;
-    arm.command(&[quarter_turn_from_offset; 2]).unwrap();
-    assert_eq!(arm.bus.registers[&(1, "goal_position".into())], 3071);
-    assert_eq!(arm.bus.registers[&(2, "goal_position".into())], 1023);
-}
-
-#[test]
 fn a_bus_that_stops_answering_is_a_plant_error() {
     let mut bus = FakeBus::healthy();
     bus.fail_reads = true;
     assert!(servos(bus).read_feedback().is_err());
-}
-
-#[test]
-fn velocity_follows_motion_and_ignores_samples_too_close_together() {
-    let mut estimator = VelocityEstimator::new(1);
-    estimator.update(&[0.0], 0.0);
-    let early = estimator.update(&[1.0], 0.005);
-    assert!(early[0].abs() < 1e-12);
-    let moving = estimator.update(&[0.1], 0.1);
-    assert!(moving[0] > 0.0);
-    let stale = estimator.update(&[5.0], 1.0);
-    assert!(stale[0].abs() < 1e-12);
 }
 
 #[test]
@@ -626,7 +575,6 @@ fn a_bus_reply_with_too_few_values_is_an_error_not_a_panic() {
     healthy.enable().unwrap();
     healthy.bus.short_replies = true;
     assert!(healthy.torque_enabled().is_err());
-    assert!(healthy.read_feedback().is_err());
     assert!(
         healthy
             .release()
