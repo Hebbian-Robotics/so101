@@ -1,13 +1,15 @@
 #![cfg(feature = "local-arm-discovery-and-commissioning")]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use hebbian_so101::commissioning::{ARM_IDS, ArmFiles, Session, SetupBus, Stage};
 use hebbian_so101::discovery::ControllerSerial;
 use hebbian_so101::setup::{ArmSetup, ModelVariant, MotorIds};
+use serde_json::json;
 use uuid::Uuid;
 
 struct Files(PathBuf);
@@ -35,9 +37,11 @@ impl Drop for Files {
     }
 }
 
+type Registers = BTreeMap<&'static str, [i64; 6]>;
+
 #[derive(Clone)]
 struct MemoryBus {
-    registers: Arc<Mutex<BTreeMap<String, [i64; 6]>>>,
+    registers: Rc<RefCell<Registers>>,
     refused_write: Option<&'static str>,
 }
 
@@ -61,37 +65,23 @@ impl MemoryBus {
             ("lock", [1; 6]),
         ]);
         Self {
-            registers: Arc::new(Mutex::new(
-                registers
-                    .into_iter()
-                    .map(|(name, values)| (name.to_owned(), values))
-                    .collect(),
-            )),
+            registers: Rc::new(RefCell::new(registers)),
             refused_write: None,
         }
     }
 
-    fn registers(&self) -> BTreeMap<String, [i64; 6]> {
-        self.registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+    fn registers(&self) -> Registers {
+        self.registers.borrow().clone()
     }
 
-    fn set(&self, register: &str, values: [i64; 6]) {
-        self.registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(register.into(), values);
+    fn set(&self, register: &'static str, values: [i64; 6]) {
+        self.registers.borrow_mut().insert(register, values);
     }
 }
 
 impl SetupBus for MemoryBus {
     fn read(&mut self, ids: &[u8], register: &str) -> Result<Vec<i64>> {
-        let registers = self
-            .registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let registers = self.registers.borrow();
         let values = registers
             .get(register)
             .with_context(|| format!("Unknown register {register}"))?;
@@ -103,10 +93,7 @@ impl SetupBus for MemoryBus {
             self.refused_write != Some(register),
             "Servo refused {register}"
         );
-        let mut registers = self
-            .registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registers = self.registers.borrow_mut();
         let index = usize::from(id - 1);
         if register == "homing_offset" {
             let previous = registers["homing_offset"][index];
@@ -120,6 +107,36 @@ impl SetupBus for MemoryBus {
             .with_context(|| format!("Unknown register {register}"))?[index] = value;
         Ok(())
     }
+}
+
+#[test]
+fn calibration_mapping_requires_every_motor_and_valid_ranges() -> Result<()> {
+    let root = Files::new()?;
+    let path = root.0.join("calibration.json");
+    let motor = |id: u8| {
+        json!({
+            "id": id, "drive_mode": 0, "homing_offset": 0,
+            "range_min": 500, "range_max": 3500,
+        })
+    };
+    let mut entries = json!({
+        "shoulder_pan": motor(1), "shoulder_lift": motor(2), "elbow_flex": motor(3),
+        "wrist_flex": motor(4), "wrist_roll": motor(5), "gripper": motor(6),
+    });
+    let mapping = MotorIds::default();
+    std::fs::write(&path, serde_json::to_vec(&entries)?)?;
+    mapping.load_named_calibration(&path)?;
+
+    entries["gripper"]["range_max"] = json!(4096);
+    std::fs::write(&path, serde_json::to_vec(&entries)?)?;
+    assert!(mapping.load_named_calibration(&path).is_err());
+    entries
+        .as_object_mut()
+        .context("Expected calibration entries")?
+        .remove("gripper");
+    std::fs::write(&path, serde_json::to_vec(&entries)?)?;
+    assert!(mapping.load_named_calibration(&path).is_err());
+    Ok(())
 }
 
 fn verify_return_to_saved_review(session: &mut Session<MemoryBus>, bus: &MemoryBus) -> Result<()> {
