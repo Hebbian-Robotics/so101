@@ -2,7 +2,7 @@
 name = "hebbian-so101"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.100.1"
 authors = ["Hebbian Robotics"]
 license = "MIT"
 description = "SO-101 servo driver, calibration and USB controller discovery"
@@ -21,7 +21,7 @@ local-arm-discovery-and-commissioning = [
 schema = ["dep:schemars"]
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 directories-next = { version = "2", optional = true }
 hdrhistogram = { version = "7.6.0", default-features = false }
 # Keep the transport API pinned until rustypot publishes Bus::with_transport.
@@ -29,7 +29,7 @@ rustypot = { git = "https://github.com/Hebbian-Robotics/rustypot", rev = "f64467
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = { version = "0.9.12", optional = true }
+toml = { version = "1.2.3", optional = true }
 serialport = { optional = true, version = "4.10.1", default-features = false }
 uuid = { optional = true, version = "1", features = ["v4"] }
 
