@@ -2,7 +2,7 @@
 name = "so101"
 version = "0.1.9"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.98"
 license = "MIT"
 publish = false
 
@@ -18,7 +18,7 @@ directories-next = "2"
 hebbian-so101 = { path = "../../runtime" }
 mime_guess = "2"
 open = "5"
-self_update = { version = "1.3.3", optional = true, default-features = false, features = ["github", "ureq", "rustls", "compression-tar-gz", "checksums"] }
+self_update = { version = "1.4.0", optional = true, default-features = false, features = ["github", "ureq", "rustls", "compression-tar-gz", "checksums"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = { version = "4.10.1", default-features = false }

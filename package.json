@@ -9,7 +9,7 @@
     "type": "git",
     "url": "https://github.com/Hebbian-Robotics/so101.git"
   },
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "exports": {
     "./robot-model": "./setup/web/src/robot-model.ts"
   },
@@ -32,7 +32,7 @@
     "knip": "knip"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.6",
-    "knip": "^6.45.0"
+    "@biomejs/biome": "2.6.10",
+    "knip": "^6.55.0"
   }
 }

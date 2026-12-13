@@ -2,7 +2,7 @@
 
 ## Development
 
-Install Rust 1.92 or newer, Node 24 and pnpm 12. Linux builds use mold
+Install Rust 1.98 or newer, Node 26 and pnpm 12. Linux builds use mold
 (`sudo apt-get install mold`). Run `pnpm install --frozen-lockfile` and
 `pnpm build` before starting the setup UI or running its integration tests.
 Development builds serve `setup/assets/web` from disk, so you can rebuild the UI
@@ -41,8 +41,8 @@ pnpm check      # Run all checks
 ### Rust
 
 ```bash
-cargo install cargo-machete --version 0.9.2 --locked
-cargo install cargo-deny --version 0.20.2 --locked
+cargo install cargo-machete --version 0.10.1 --locked
+cargo install cargo-deny --version 0.22.3 --locked
 cargo machete --with-metadata --skip-target-dir runtime
 cargo deny --manifest-path runtime/Cargo.toml --config runtime/deny.toml --all-features --exclude-dev --locked check bans
 cargo clippy --manifest-path runtime/Cargo.toml --all-targets --all-features -- -D warnings
