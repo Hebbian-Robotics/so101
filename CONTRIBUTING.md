@@ -2,7 +2,7 @@
 
 ## Development
 
-Install Rust 1.95 or newer, Node 26 and pnpm 12. Linux builds use mold
+Install Rust 1.98 or newer, Node 26 and pnpm 12. Linux builds use mold
 (`sudo apt-get install mold`). Run `pnpm install --frozen-lockfile` and
 `pnpm build` before starting the setup UI or running its integration tests.
 Development builds serve `setup/assets/web` from disk, so you can rebuild the UI
