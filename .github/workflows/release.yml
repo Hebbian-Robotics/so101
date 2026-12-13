@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           cargo test --manifest-path setup/native/Cargo.toml --locked --release --all-features
-          cargo build --manifest-path setup/native/Cargo.toml --locked --release
+          HEBBIAN_PUBLIC_CLI_RELEASE=1 cargo build --manifest-path setup/native/Cargo.toml --locked --release
           binary=so101
           if [[ "$RUNNER_OS" == Windows ]]; then binary=so101.exe; fi
           mkdir -p package dist
