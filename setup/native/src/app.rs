@@ -541,7 +541,8 @@ impl Application {
         let serial = self
             .session
             .as_ref()
-            .map_or_default(|session| session.setup.serial.clone());
+            .map(|session| session.setup.serial.clone())
+            .unwrap_or_default();
         Ok(View {
             review_revision: (view.stage == Stage::Review).then_some(self.revision),
             offer_servo_reset: view.stage == Stage::Reference
