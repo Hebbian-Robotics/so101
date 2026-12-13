@@ -2,13 +2,12 @@
 
 use std::f64::consts::TAU;
 
-pub(super) use crate::calibration::HOMING_STEPS;
-use crate::calibration::{STS3215_RESOLUTION, encoder_steps_to_radians};
+use crate::calibration::{HOMING_STEPS, STS3215_RESOLUTION, encoder_steps_to_radians};
 use crate::config::FeetechMotor;
 use crate::numeric;
 
 /// Velocity estimates keep a short memory.
-pub(super) const VELOCITY_TIME_CONSTANT_SECONDS: f64 = 0.04;
+const VELOCITY_TIME_CONSTANT_SECONDS: f64 = 0.04;
 
 /// A motor's joint angle for an encoder reading.
 #[must_use]
@@ -30,7 +29,7 @@ pub fn radians_to_steps(radians: f64, motor: &FeetechMotor) -> i64 {
 }
 
 /// Feetech status bits, from Feetech's STS memory table.
-pub(super) const ALARMS: [(i64, &str); 5] = [
+const ALARMS: [(i64, &str); 5] = [
     (1 << 0, "voltage"),
     (1 << 1, "encoder"),
     (1 << 2, "temperature"),
@@ -97,5 +96,22 @@ impl VelocityEstimator {
             None => self.previous = Some((positions.to_vec(), seconds)),
         }
         &self.velocities
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VelocityEstimator;
+
+    #[test]
+    fn velocity_follows_motion_and_ignores_samples_too_close_together() {
+        let mut estimator = VelocityEstimator::new(1);
+        estimator.update(&[0.0], 0.0);
+        let early = estimator.update(&[1.0], 0.005);
+        assert!(early[0].abs() < 1e-12);
+        let moving = estimator.update(&[0.1], 0.1);
+        assert!(moving[0] > 0.0);
+        let stale = estimator.update(&[5.0], 1.0);
+        assert!(stale[0].abs() < 1e-12);
     }
 }

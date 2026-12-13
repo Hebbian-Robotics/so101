@@ -1,13 +1,15 @@
 #![cfg(feature = "local-arm-discovery-and-commissioning")]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use hebbian_so101::commissioning::{ARM_IDS, ArmFiles, Session, SetupBus, Stage};
 use hebbian_so101::discovery::ControllerSerial;
 use hebbian_so101::setup::{ArmSetup, ModelVariant, MotorIds};
+use serde_json::json;
 use uuid::Uuid;
 
 struct Files(PathBuf);
@@ -35,9 +37,11 @@ impl Drop for Files {
     }
 }
 
+type Registers = BTreeMap<&'static str, [i64; 6]>;
+
 #[derive(Clone)]
 struct MemoryBus {
-    registers: Arc<Mutex<BTreeMap<String, [i64; 6]>>>,
+    registers: Rc<RefCell<Registers>>,
     refused_write: Option<&'static str>,
 }
 
@@ -61,37 +65,23 @@ impl MemoryBus {
             ("lock", [1; 6]),
         ]);
         Self {
-            registers: Arc::new(Mutex::new(
-                registers
-                    .into_iter()
-                    .map(|(name, values)| (name.to_owned(), values))
-                    .collect(),
-            )),
+            registers: Rc::new(RefCell::new(registers)),
             refused_write: None,
         }
     }
 
-    fn registers(&self) -> BTreeMap<String, [i64; 6]> {
-        self.registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+    fn registers(&self) -> Registers {
+        self.registers.borrow().clone()
     }
 
-    fn set(&self, register: &str, values: [i64; 6]) {
-        self.registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(register.into(), values);
+    fn set(&self, register: &'static str, values: [i64; 6]) {
+        self.registers.borrow_mut().insert(register, values);
     }
 }
 
 impl SetupBus for MemoryBus {
     fn read(&mut self, ids: &[u8], register: &str) -> Result<Vec<i64>> {
-        let registers = self
-            .registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let registers = self.registers.borrow();
         let values = registers
             .get(register)
             .with_context(|| format!("Unknown register {register}"))?;
@@ -103,10 +93,7 @@ impl SetupBus for MemoryBus {
             self.refused_write != Some(register),
             "Servo refused {register}"
         );
-        let mut registers = self
-            .registers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut registers = self.registers.borrow_mut();
         let index = usize::from(id - 1);
         if register == "homing_offset" {
             let previous = registers["homing_offset"][index];
@@ -120,6 +107,36 @@ impl SetupBus for MemoryBus {
             .with_context(|| format!("Unknown register {register}"))?[index] = value;
         Ok(())
     }
+}
+
+#[test]
+fn calibration_mapping_requires_every_motor_and_valid_ranges() -> Result<()> {
+    let root = Files::new()?;
+    let path = root.0.join("calibration.json");
+    let motor = |id: u8| {
+        json!({
+            "id": id, "drive_mode": 0, "homing_offset": 0,
+            "range_min": 500, "range_max": 3500,
+        })
+    };
+    let mut entries = json!({
+        "shoulder_pan": motor(1), "shoulder_lift": motor(2), "elbow_flex": motor(3),
+        "wrist_flex": motor(4), "wrist_roll": motor(5), "gripper": motor(6),
+    });
+    let mapping = MotorIds::default();
+    std::fs::write(&path, serde_json::to_vec(&entries)?)?;
+    mapping.load_named_calibration(&path)?;
+
+    entries["gripper"]["range_max"] = json!(4096);
+    std::fs::write(&path, serde_json::to_vec(&entries)?)?;
+    assert!(mapping.load_named_calibration(&path).is_err());
+    entries
+        .as_object_mut()
+        .context("Expected calibration entries")?
+        .remove("gripper");
+    std::fs::write(&path, serde_json::to_vec(&entries)?)?;
+    assert!(mapping.load_named_calibration(&path).is_err());
+    Ok(())
 }
 
 fn verify_return_to_saved_review(session: &mut Session<MemoryBus>, bus: &MemoryBus) -> Result<()> {
@@ -211,10 +228,15 @@ fn calibration_keeps_physical_sweeps_when_remapped_and_saves_runtime_files() -> 
     reopened.finish_sweep()?;
     assert!(reopened.edit(1, Some(0.02)).is_err());
     reopened.edit(0, Some(0.02))?;
+    std::fs::write(
+        files.directory().join("servo-overrides.toml"),
+        "maximum_acceleration = 100\n",
+    )?;
     let before = bus.registers();
     reopened.save()?;
     let after = bus.registers();
     assert_eq!(after["p_coefficient"], before["p_coefficient"]);
+    assert_eq!(after["maximum_acceleration"], [254; 6]);
     assert_eq!(after["homing_offset"][..5], before["homing_offset"][..5]);
     assert_eq!(after["lock"], before["lock"]);
 
@@ -237,6 +259,77 @@ fn calibration_keeps_physical_sweeps_when_remapped_and_saves_runtime_files() -> 
             .contains("previous save did not finish")
     );
     Ok(())
+}
+
+#[test]
+fn full_save_applies_only_requested_overrides_to_the_mapped_motors() -> Result<()> {
+    for (overrides, acceleration, torque, current) in [
+        (None, 254, 500, 250),
+        (Some("maximum_acceleration = 100"), 100, 500, 250),
+        (
+            Some("gripper_max_torque_limit = 450\ngripper_protection_current = 310"),
+            254,
+            450,
+            310,
+        ),
+    ] {
+        let root = Files::new()?;
+        let bus = MemoryBus::new();
+        let mut session = review_with_overrides(&root, &bus, overrides)?;
+        session.save()?;
+        let override_path = session.files.directory().join("servo-overrides.toml");
+        assert_eq!(override_path.try_exists()?, overrides.is_some());
+        let registers = bus.registers();
+        assert_eq!(registers["maximum_acceleration"], [acceleration; 6]);
+        assert_eq!(
+            registers["max_torque_limit"],
+            [torque, 1000, 1000, 1000, 1000, 1000]
+        );
+        assert_eq!(registers["protection_current"], [current, 0, 0, 0, 0, 0]);
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_overrides_stop_a_full_save_before_registers_or_calibration_change() -> Result<()> {
+    for overrides in ["gripper_protection_current = 311", "p_coefficient = 8"] {
+        let root = Files::new()?;
+        let bus = MemoryBus::new();
+        let mut session = review_with_overrides(&root, &bus, Some(overrides))?;
+        let before = bus.registers();
+        let error = session
+            .save()
+            .err()
+            .with_context(|| format!("Accepted {overrides}"))?;
+        assert!(
+            error.to_string().contains("servo-overrides.toml"),
+            "{error:#}"
+        );
+        assert_eq!(bus.registers(), before);
+        assert!(!session.files.calibration_path().exists());
+        assert!(!session.files.directory().join("setup.toml").exists());
+    }
+    Ok(())
+}
+
+fn review_with_overrides(
+    root: &Files,
+    bus: &MemoryBus,
+    overrides: Option<&str>,
+) -> Result<Session<MemoryBus>> {
+    let files = root.arm()?;
+    if let Some(overrides) = overrides {
+        std::fs::create_dir_all(files.directory())?;
+        std::fs::write(files.directory().join("servo-overrides.toml"), overrides)?;
+    }
+    let mut session = Session::connect(bus.clone(), files)?;
+    session.start_sweep(None)?;
+    session.remap(MotorIds::from_joint_order([6, 5, 4, 3, 2, 1])?)?;
+    bus.set("present_position", [2300; 6]);
+    session.sample()?;
+    bus.set("present_position", [800; 6]);
+    session.finish_sweep()?;
+    Ok(session)
 }
 
 #[test]
