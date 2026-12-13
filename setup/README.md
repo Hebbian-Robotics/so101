@@ -19,6 +19,10 @@ for your platform, verifies its SHA-256 digest from GitHub, and replaces the
 executable in place. Run `so101 update --check` to check without installing.
 Use your package manager for a package-managed install.
 
+On standalone release builds, successful interactive commands check GitHub
+at most once per day and suggest the update command when a newer release is
+available. Set `HEBBIAN_NO_UPDATE_CHECK=1` to skip automatic checks.
+
 To prepare loose STS3215 servos for a follower, open **Program motor IDs**.
 Choose **New follower batch** to program IDs 1–6 in order, skipping motors you
 do not need. The checklist distinguishes skipped motors from verified ones.

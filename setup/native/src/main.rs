@@ -41,10 +41,10 @@ enum Command {
         #[command(subcommand)]
         command: CalibrationCommand,
     },
-    /// Update a directly installed so101 executable from GitHub Releases.
+    /// Update a standalone install to the latest public release.
     #[cfg(feature = "self-update")]
     Update {
-        /// Report whether a compatible release is available without installing it.
+        /// Check for a public release without installing it.
         #[arg(long)]
         check: bool,
     },
@@ -211,10 +211,21 @@ impl Joint {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let directory = ServiceDirectory::locate()?;
-    match cli.command {
-        Command::Setup(options) => run_setup(&directory, &options),
+    #[cfg(feature = "self-update")]
+    let show_update_notice = !matches!(cli.command, Command::Update { .. });
+    let result = run_command(cli.command, &directory);
+    #[cfg(feature = "self-update")]
+    if show_update_notice && result.is_ok() {
+        update::notify();
+    }
+    result
+}
+
+fn run_command(command: Command, directory: &ServiceDirectory) -> Result<()> {
+    match command {
+        Command::Setup(options) => run_setup(directory, &options),
         #[cfg(feature = "self-update")]
-        Command::Update { check } => update::run(&directory, check),
+        Command::Update { check } => update::run(directory, check),
         Command::List {
             adapters,
             setup_directory,
@@ -231,8 +242,8 @@ fn main() -> Result<()> {
             };
             print_json(&payload)
         }
-        Command::Calibrate { command } => calibration(&Client::connect(&directory)?, command),
-        Command::Servo { command } => run_servo_command(&directory, command),
+        Command::Calibrate { command } => calibration(&Client::connect(directory)?, command),
+        Command::Servo { command } => run_servo_command(directory, command),
     }
 }
 

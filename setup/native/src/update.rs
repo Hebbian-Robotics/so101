@@ -1,7 +1,9 @@
+use std::io::{self, IsTerminal};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use self_update::backends::github::{Update, UpdateBuilder};
+use self_update::check_interval::UpdateCheckGuard;
 use self_update::{ReleaseAsset, version::bump_is_greater};
 
 use crate::service::ServiceDirectory;
@@ -34,13 +36,7 @@ pub fn run(directory: &ServiceDirectory, check: bool) -> Result<()> {
                 .context("Stop the running so101 session before updating")?,
         )
     };
-    let mut updater = Update::configure();
-    updater
-        .repo_owner(GITHUB_OWNER)
-        .repo_name(GITHUB_REPOSITORY)
-        .bin_name(GITHUB_REPOSITORY)
-        .current_version(INSTALLED_VERSION)
-        .timeout(Duration::from_secs(90));
+    let mut updater = release_updater(Duration::from_secs(90));
 
     match check_for_update(&updater, INSTALLED_VERSION, &archive_name)? {
         UpdateAvailability::Current { latest_version } => {
@@ -77,6 +73,50 @@ fn platform_archive(os: &str, architecture: &str) -> Result<String> {
         "GitHub release archives are unavailable for {os}/{architecture}"
     );
     Ok(format!("so101-{os}-{architecture}.tar.gz"))
+}
+
+pub fn notify() {
+    if option_env!("HEBBIAN_PUBLIC_CLI_RELEASE") != Some("1")
+        || !io::stdout().is_terminal()
+        || !io::stderr().is_terminal()
+        || std::env::var_os("HEBBIAN_NO_UPDATE_CHECK").is_some()
+    {
+        return;
+    }
+    let Some(directories) = directories_next::BaseDirs::new() else {
+        return;
+    };
+    let cache = directories.cache_dir().join(GITHUB_REPOSITORY);
+    let check = UpdateCheckGuard::new(cache.join("last-update-check"), Duration::from_hours(24));
+    if !check.should_check().unwrap_or_default()
+        || std::fs::create_dir_all(cache).is_err()
+        || check.record_check().is_err()
+    {
+        return;
+    }
+    let Ok(archive_name) = platform_archive(std::env::consts::OS, std::env::consts::ARCH) else {
+        return;
+    };
+    let updater = release_updater(Duration::from_millis(750));
+    if let Ok(UpdateAvailability::Available(available)) =
+        check_for_update(&updater, INSTALLED_VERSION, &archive_name)
+    {
+        eprintln!(
+            "{GITHUB_REPOSITORY} {} is available (installed: {INSTALLED_VERSION}). Run {GITHUB_REPOSITORY} update to install it.",
+            available.version
+        );
+    }
+}
+
+fn release_updater(timeout: Duration) -> UpdateBuilder {
+    let mut updater = Update::configure();
+    updater
+        .repo_owner(GITHUB_OWNER)
+        .repo_name(GITHUB_REPOSITORY)
+        .bin_name(GITHUB_REPOSITORY)
+        .current_version(INSTALLED_VERSION)
+        .timeout(timeout);
+    updater
 }
 
 fn check_for_update(
