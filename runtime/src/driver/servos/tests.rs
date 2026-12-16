@@ -61,6 +61,7 @@ struct FakeBus {
     /// Replies carry one value fewer than asked for, as a bus that dropped a motor.
     short_replies: bool,
     confirmation_override: Option<(u8, i64, i64)>,
+    confirmation_status: i64,
     fail_confirmation: bool,
 }
 
@@ -131,6 +132,8 @@ impl ServoBus for FakeBus {
                 {
                     block.temperature = temperature;
                     block.voltage = voltage;
+                    block.status = self.confirmation_status;
+                    block.packet_status = 0;
                 }
                 Ok(block)
             })
@@ -539,6 +542,69 @@ fn two_hot_reads_in_one_cycle_do_not_trip_and_age_out() {
     }
     let fault = arm.read_feedback().unwrap().fault.unwrap();
     assert!(fault.contains("2: over temperature 66C"), "{fault}");
+}
+
+#[test]
+fn transient_voltage_only_alarm_requires_healthy_confirmation() {
+    for alarm_register in ["status", "packet_status"] {
+        let mut bus = FakeBus::healthy();
+        bus.set(3, "present_voltage", 100);
+        bus.set(3, alarm_register, 1 << 0);
+        bus.confirmation_override = Some((3, 30, 120));
+        let feedback = servos(bus).read_feedback().unwrap();
+        assert!(
+            feedback.fault.is_none(),
+            "{alarm_register}: {:?}",
+            feedback.fault
+        );
+        assert_eq!(feedback.voltages_volts, [12.0, 12.0, 10.0]);
+        assert_eq!(feedback.environment_confirmations.len(), 1);
+        let confirmation = &feedback.environment_confirmations[0];
+        assert_eq!(confirmation.motor_id, 3);
+        assert!((confirmation.voltage_volts - 12.0).abs() < 1e-9);
+        assert_eq!(confirmation.status, 0);
+        assert_eq!(confirmation.packet_status, 0);
+    }
+
+    for (override_reply, status, expected) in [
+        (None, 0, "3: voltage"),
+        (Some((3, 30, 100)), 0, "3: voltage"),
+        (Some((3, 30, 120)), 1 << 2, "temperature"),
+    ] {
+        let mut bus = FakeBus::healthy();
+        bus.set(3, "present_voltage", 100);
+        bus.set(3, "status", 1 << 0);
+        bus.confirmation_override = override_reply;
+        bus.confirmation_status = status;
+        let fault = servos(bus).read_feedback().unwrap().fault.unwrap();
+        assert!(fault.contains(expected), "{fault}");
+    }
+}
+
+#[test]
+fn combined_or_peer_immediate_alarms_skip_voltage_confirmation() {
+    for (alarms, expected) in [
+        (
+            &[(2_u8, (1 << 0) | (1 << 2))][..],
+            &["2: voltage+temperature"][..],
+        ),
+        (
+            &[(1_u8, 1 << 3), (3_u8, 1 << 0)][..],
+            &["1: current", "3: voltage"][..],
+        ),
+    ] {
+        let mut bus = FakeBus::healthy();
+        for &(motor_id, status) in alarms {
+            bus.set(motor_id, "status", status);
+        }
+        bus.fail_confirmation = true;
+        let feedback = servos(bus).read_feedback().unwrap();
+        let fault = feedback.fault.unwrap();
+        for fragment in expected {
+            assert!(fault.contains(fragment), "{fault}");
+        }
+        assert!(feedback.environment_confirmations.is_empty());
+    }
 }
 
 #[test]
