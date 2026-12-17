@@ -4,6 +4,7 @@ use crate::config::ValidatedFeetechConfig;
 use crate::numeric;
 
 use super::bus::StateBlock;
+use super::units::VOLTAGE_ALARM_BIT;
 
 const TEMPERATURE_WINDOW_MASK: u8 = 0b1111;
 const TEMPERATURE_CONFIRMATION_CYCLES: u32 = 3;
@@ -16,6 +17,12 @@ pub(super) struct EnvironmentSample {
     pub temperature: f64,
     pub voltage: f64,
     pub alarm: i64,
+}
+
+impl EnvironmentSample {
+    pub const fn has_immediate_alarm(self) -> bool {
+        self.alarm & !VOLTAGE_ALARM_BIT != 0
+    }
 }
 
 impl From<StateBlock> for EnvironmentSample {
@@ -73,7 +80,8 @@ impl EnvironmentLimits {
     }
 
     pub fn needs_confirmation(&self, sample: EnvironmentSample) -> bool {
-        sample.temperature >= self.maximum_temperature + SEVERE_TEMPERATURE_MARGIN_CELSIUS
+        sample.alarm == VOLTAGE_ALARM_BIT
+            || sample.temperature >= self.maximum_temperature + SEVERE_TEMPERATURE_MARGIN_CELSIUS
             || self.severe_voltage_range(sample.voltage) != VoltageRange::Normal
     }
 }
@@ -126,8 +134,9 @@ impl EnvironmentHistory {
         initial: EnvironmentSample,
         confirmation: Option<EnvironmentSample>,
     ) -> (Self, EnvironmentOutcome) {
-        // A confirmation replaces the measurement for this cycle. Both replies
-        // can report alarms, even when the confirmed measurement is healthy.
+        // A confirmation replaces the measurement for this cycle. Non-voltage
+        // alarms from either reply always fault; a voltage-only alarm clears
+        // only when the confirmation has no alarm and voltage is back in range.
         let evaluated = confirmation.unwrap_or(initial);
         let hot = evaluated.temperature > limits.maximum_temperature;
         let hot_cycles = ((self.hot_cycles << 1) | u8::from(hot)) & TEMPERATURE_WINDOW_MASK;
@@ -135,6 +144,15 @@ impl EnvironmentHistory {
         let voltage_streak = self.voltage_streak.observe(voltage_range);
         let severe_voltage = voltage_range != VoltageRange::Normal
             && voltage_range == limits.severe_voltage_range(initial.voltage);
+        let alarm = if confirmation.is_some()
+            && initial.alarm == VOLTAGE_ALARM_BIT
+            && evaluated.alarm == 0
+            && voltage_range == VoltageRange::Normal
+        {
+            0
+        } else {
+            initial.alarm | evaluated.alarm
+        };
         (
             Self {
                 hot_cycles,
@@ -143,7 +161,7 @@ impl EnvironmentHistory {
             EnvironmentOutcome {
                 temperature: evaluated.temperature,
                 voltage: evaluated.voltage,
-                alarm: initial.alarm | evaluated.alarm,
+                alarm,
                 overheated: hot && hot_cycles.count_ones() >= TEMPERATURE_CONFIRMATION_CYCLES,
                 voltage_fault: severe_voltage || voltage_streak.sustained(),
             },

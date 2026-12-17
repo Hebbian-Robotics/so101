@@ -289,18 +289,19 @@ impl<B: ServoBus> Servos<B> {
         feedback.temperatures_celsius.clear();
         feedback.voltages_volts.clear();
         feedback.environment_confirmations.clear();
-        // A servo alarm is immediate. Otherwise re-read severe environmental
-        // excursions before issuing a new setpoint. The previous setpoint remains
-        // active during this bounded read; no trajectory time advances here.
-        let any_alarm = blocks
+        // Non-voltage servo alarms are immediate. Otherwise re-read voltage-only
+        // alarms and severe environmental excursions before issuing a new setpoint.
+        // The previous setpoint remains active during this bounded read; no
+        // trajectory time advances here.
+        let any_immediate_alarm = blocks
             .iter()
-            .any(|block| block.status != 0 || block.packet_status != 0);
+            .any(|block| EnvironmentSample::from(*block).has_immediate_alarm());
         let limits = EnvironmentLimits::from(&self.config);
         for (index, motor_id) in self.driven_ids.iter().copied().enumerate() {
             let initial = EnvironmentSample::from(blocks[index]);
             feedback.temperatures_celsius.push(initial.temperature);
             feedback.voltages_volts.push(initial.voltage);
-            let followup = if !any_alarm && limits.needs_confirmation(initial) {
+            let followup = if !any_immediate_alarm && limits.needs_confirmation(initial) {
                 let confirmation = self.bus.read_state_block(&[motor_id])?;
                 ensure!(
                     confirmation.len() == 1,

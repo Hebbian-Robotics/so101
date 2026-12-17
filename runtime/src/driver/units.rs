@@ -28,9 +28,12 @@ pub fn radians_to_steps(radians: f64, motor: &FeetechMotor) -> i64 {
     )
 }
 
+/// Feetech status bit 0: input voltage outside the servo's EEPROM limits.
+pub(super) const VOLTAGE_ALARM_BIT: i64 = 1 << 0;
+
 /// Feetech status bits, from Feetech's STS memory table.
 const ALARMS: [(i64, &str); 5] = [
-    (1 << 0, "voltage"),
+    (VOLTAGE_ALARM_BIT, "voltage"),
     (1 << 1, "encoder"),
     (1 << 2, "temperature"),
     (1 << 3, "current"),
