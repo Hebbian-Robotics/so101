@@ -17,3 +17,5 @@ __pycache__/
 
 /setup/assets/web/
 *.tsbuildinfo
+/setup/web/test-results/
+/setup/web/playwright-report/

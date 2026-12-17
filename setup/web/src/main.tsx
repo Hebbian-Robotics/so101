@@ -261,7 +261,8 @@ function App() {
     };
   }, [streamGeneration]);
   async function perform(action: Action) {
-    if (acting.current) return;
+    if (acting.current || (action.action === "adjust_joint" && connectionError))
+      return;
     acting.current = true;
     eventStream.current?.close();
     eventStream.current = null;
@@ -274,6 +275,19 @@ function App() {
       setConnectionError("");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
+      if (action.action === "adjust_joint") {
+        setConnectionError(
+          "Refreshing the model after the interrupted adjustment…",
+        );
+        try {
+          setView(viewSchema.parse(await requestJson("/api/state")));
+          setConnectionError("");
+        } catch {
+          setConnectionError(
+            "The adjustment was interrupted. Waiting for current model readings before allowing further adjustments…",
+          );
+        }
+      }
     } finally {
       acting.current = false;
       setBusy(false);
