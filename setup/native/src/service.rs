@@ -232,26 +232,34 @@ pub async fn serve(
 async fn sample(app: Arc<Mutex<Application>>, sender: watch::Sender<Update>) {
     loop {
         let app = Arc::clone(&app);
-        let update = tokio::task::spawn_blocking(move || {
+        let sender = sender.clone();
+        let published = tokio::task::spawn_blocking(move || {
             let mut app = app
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Setup service lock failed"))?;
             app.poll();
-            Ok::<_, anyhow::Error>(serde_json::to_string(&app.view()?)?)
+            let update = match app
+                .view()
+                .and_then(|view| Ok(serde_json::to_string(&view)?))
+            {
+                Ok(payload) => Update {
+                    event: "view",
+                    payload,
+                },
+                Err(error) => Update {
+                    event: "view-error",
+                    payload: json!({"message": format!("{error:#}")}).to_string(),
+                },
+            };
+            // Publish before releasing the application lock so a pre-action sample
+            // cannot arrive after an action or an authoritative state refresh.
+            sender.send_replace(update);
+            Ok::<_, anyhow::Error>(())
         })
         .await;
-        let update = match update {
-            Ok(Ok(payload)) => Update {
-                event: "view",
-                payload,
-            },
-            Ok(Err(error)) => Update {
-                event: "view-error",
-                payload: json!({"message": format!("{error:#}")}).to_string(),
-            },
-            Err(_) => break,
-        };
-        sender.send_replace(update);
+        if !matches!(published, Ok(Ok(()))) {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
@@ -476,8 +484,11 @@ async fn reset(
     perform(state, move |app| Ok(json!({ "backups": app.standalone_reset(&request.serial, request.motor_id, request.confirmed)? }))).await
 }
 
-async fn events(State(state): State<HttpState>) -> impl IntoResponse {
-    let stream = WatchStream::new(state.updates).map(|update| {
+async fn events(State(mut state): State<HttpState>) -> impl IntoResponse {
+    // The cached sample may predate the action that caused this connection.
+    // Wait for the next sample, including when EventSource reconnects itself.
+    state.updates.borrow_and_update();
+    let stream = WatchStream::from_changes(state.updates).map(|update| {
         Ok::<_, Infallible>(Event::default().event(update.event).data(update.payload))
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
@@ -563,6 +574,60 @@ pub fn resolve_directory(path: Option<&Path>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn event_connections_wait_for_samples_newer_than_the_cached_view() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let app = Application::new(
+            scratch.path().join("setup"),
+            scratch.path().join("lerobot"),
+            hebbian_so101::setup::ModelVariant::SoftGripperCamera,
+            false,
+        )?;
+        let (publish, updates) = watch::channel(Update {
+            event: "view",
+            payload: json!({"position_radians": 0}).to_string(),
+        });
+        let state = HttpState {
+            address: ServiceAddress {
+                port: 0,
+                token: String::new(),
+            },
+            app: Arc::new(Mutex::new(app)),
+            updates,
+            #[cfg(not(embedded_web_assets))]
+            web_root: Arc::from(scratch.path()),
+        };
+
+        // Reproduce both a post-action connection and a subsequent automatic
+        // reconnect. Neither may replay a cached pre-connection pose or error.
+        for position in [1, 2] {
+            let response = events(State(state.clone())).await.into_response();
+            let mut body = response.into_body().into_data_stream();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), body.next())
+                    .await
+                    .is_err(),
+                "A new event stream replayed the cached sample"
+            );
+            let payload = json!({"position_radians": position}).to_string();
+            publish.send_replace(Update {
+                event: "view",
+                payload: payload.clone(),
+            });
+            let frame = tokio::time::timeout(Duration::from_secs(1), body.next())
+                .await?
+                .context("The event stream closed before the fresh sample")??;
+            let frame = std::str::from_utf8(&frame)?;
+            assert!(frame.contains("event: view"));
+            assert!(frame.contains(&payload));
+            publish.send_replace(Update {
+                event: "view-error",
+                payload: json!({"message": "previous sample failed"}).to_string(),
+            });
+        }
+        Ok(())
+    }
 
     fn open_browser_session(browser: &ureq::Agent, address: &ServiceAddress) -> Result<String> {
         let mut page = browser.get(format!("{}/", address.url())).call()?;
