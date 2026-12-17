@@ -42,7 +42,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { apiErrorSchema, requestJson } from "./api.js";
+import { apiErrorSchema, requestJointAdjustment, requestJson } from "./api.js";
 import hebbianLogo from "./hebbian-logo.svg";
 import { MotorIds } from "./motor-ids.js";
 import { ThemeMenu, type ThemePreference } from "./theme-menu.js";
@@ -147,7 +147,11 @@ const restingCameraTarget: [number, number, number] = [0.03, 0, 0.08];
 async function submitCalibrationAction(
   action: Action,
 ): Promise<CalibrationView> {
-  return viewSchema.parse(await requestJson("/api/action", action));
+  return viewSchema.parse(
+    action.action === "adjust_joint"
+      ? await requestJointAdjustment(action.index, action.delta_radians)
+      : await requestJson("/api/action", action),
+  );
 }
 
 const themeStorageKey = "so101-calibration-theme";
@@ -215,6 +219,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [verifiedRevision, setVerifiedRevision] = useState<number | null>(null);
   const [jointToRecalibrate, setJointToRecalibrate] = useState("");
+  const [alignmentStepDegrees, setAlignmentStepDegrees] = useState(1);
   const acting = useRef(false);
   const eventStream = useRef<EventSource | null>(null);
   const [streamGeneration, setStreamGeneration] = useState(0);
@@ -970,7 +975,31 @@ function App() {
                         )}
                         <TableHead scope="col">Travel recorded</TableHead>
                         {stage === "review" ? (
-                          <TableHead scope="col">Adjust model</TableHead>
+                          <TableHead scope="col">
+                            <div className="flex flex-col gap-2 py-2">
+                              <span>Adjust model</span>
+                              <NativeSelect
+                                aria-label="Alignment step size"
+                                size="sm"
+                                value={alignmentStepDegrees}
+                                disabled={disabled}
+                                onChange={(event) =>
+                                  setAlignmentStepDegrees(
+                                    Number(event.target.value),
+                                  )
+                                }
+                              >
+                                {[1, 5, 10, 45, 90].map((degrees) => (
+                                  <NativeSelectOption
+                                    key={degrees}
+                                    value={degrees}
+                                  >
+                                    {degrees}° per click
+                                  </NativeSelectOption>
+                                ))}
+                              </NativeSelect>
+                            </div>
+                          </TableHead>
                         ) : null}
                       </TableRow>
                     </TableHeader>
@@ -1027,17 +1056,21 @@ function App() {
                                       key={direction}
                                       type="button"
                                       disabled={disabled}
-                                      aria-label={`Adjust ${labels[joint.name] ?? joint.name} ${direction} degree`}
+                                      aria-label={`Adjust ${labels[joint.name] ?? joint.name} ${direction * alignmentStepDegrees} degrees`}
                                       onClick={() =>
                                         void perform({
                                           action: "adjust_joint",
                                           index,
                                           delta_radians:
-                                            (direction * Math.PI) / 180,
+                                            (direction *
+                                              alignmentStepDegrees *
+                                              Math.PI) /
+                                            180,
                                         })
                                       }
                                     >
-                                      {direction > 0 ? "+1°" : "−1°"}
+                                      {direction > 0 ? "+" : "−"}
+                                      {alignmentStepDegrees}°
                                     </Button>
                                   ))}
                               </div>
