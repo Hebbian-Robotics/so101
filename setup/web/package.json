@@ -10,6 +10,8 @@
     "./robot-model": "./src/robot-model.ts"
   },
   "scripts": {
+    "test": "playwright test",
+    "test:install": "playwright install --with-deps chromium",
     "build": "pnpm typecheck && vite build && node tools/prepare-assets.ts",
     "typecheck": "tsrs --noEmit",
     "lint": "biome check --error-on-warnings .",
@@ -34,6 +36,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",

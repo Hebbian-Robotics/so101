@@ -38,6 +38,16 @@ pnpm typecheck  # TypeScript type checking
 pnpm check      # Run all checks
 ```
 
+Browser regression tests use Chromium and a simulated calibration service:
+
+```sh
+pnpm --dir setup/web exec playwright install chromium
+pnpm --dir setup/web test
+```
+
+The test command builds the viewer and checks it in the browser without connecting
+to physical hardware.
+
 ### Rust
 
 ```bash
