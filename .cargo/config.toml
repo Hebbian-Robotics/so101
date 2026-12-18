@@ -30,12 +30,6 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 [target.aarch64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
-# --- Optional: compilation caching (sccache) -------------------------------
-# Prefer configuring sccache MACHINE-WIDE in ~/.cargo/config.toml rather than
-# here, so contributors who don't have sccache installed aren't forced to (a
-# repo-level `rustc-wrapper` breaks their build). See SKILL.md > Build
-# performance. If you DO want it committed for a team that all runs sccache,
-# uncomment:
-#
-# [build]
-# rustc-wrapper = "sccache"
+[env]
+# Normalize build paths for optional sccache reuse across checkouts.
+SCCACHE_BASEDIRS = { value = "runtime/target", relative = true }
