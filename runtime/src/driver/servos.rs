@@ -136,6 +136,35 @@ impl<B: ServoBus> Servos<B> {
         Ok(values)
     }
 
+    /// Inspect the standard STS3215 tuning and protection settings in driven motor order.
+    /// Each register reports its own read failure so the remaining values stay available.
+    pub fn inspect_tuning(&mut self) -> Vec<(String, Result<Vec<i64>, String>)> {
+        const SERVO_TUNING_REGISTERS: &[&str] = &[
+            "p_coefficient",
+            "i_coefficient",
+            "d_coefficient",
+            "acceleration",
+            "maximum_acceleration",
+            "acceleration_multiplier",
+            "minimum_startup_force",
+            "cw_dead_zone",
+            "ccw_dead_zone",
+            "return_delay_time",
+            "torque_limit",
+            "max_torque_limit",
+            "protective_torque",
+            "overload_torque",
+            "protection_current",
+            "protection_time",
+            "goal_speed",
+            "maximum_velocity_limit",
+            "operating_mode",
+            "unloading_condition",
+        ];
+
+        self.dump_registers(SERVO_TUNING_REGISTERS)
+    }
+
     /// Read tuning registers of every driven motor, for inspection only: nothing is
     /// written. A register the bus cannot read is reported as an error, not fatal.
     pub fn dump_registers(
