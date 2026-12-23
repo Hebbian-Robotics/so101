@@ -412,8 +412,9 @@ fn read_web_asset(root: &Path, name: &str) -> Option<Vec<u8>> {
     }) {
         return None;
     }
+    let root = root.canonicalize().ok()?;
     let path = root.join(name).canonicalize().ok()?;
-    if !path.starts_with(root) || !path.is_file() {
+    if !path.starts_with(&root) || !path.is_file() {
         return None;
     }
     std::fs::read(path).ok()
