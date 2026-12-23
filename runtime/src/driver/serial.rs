@@ -69,3 +69,33 @@ impl FeetechBus {
             .map_err(|error| anyhow!("Motor {id}, writing {register}: {error}"))
     }
 }
+
+/// Port conditions identifiable when opening a system serial bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SerialPortFailure {
+    /// The port may be held exclusively by another process or disconnected.
+    PossiblyBusy,
+    /// The device was not found or did not respond in time.
+    Unavailable,
+}
+
+/// Classify a port error through any added context. Other failures remain unclassified.
+#[must_use]
+pub fn serial_port_failure(error: &anyhow::Error) -> Option<SerialPortFailure> {
+    use std::io::ErrorKind;
+    let kind = if let Some(serial_error) = error.downcast_ref::<serialport::Error>() {
+        match serial_error.kind() {
+            // serialport also reports failures to acquire exclusivity as NoDevice.
+            serialport::ErrorKind::NoDevice => return Some(SerialPortFailure::PossiblyBusy),
+            serialport::ErrorKind::Io(ErrorKind::NotFound | ErrorKind::TimedOut) => {
+                return Some(SerialPortFailure::Unavailable);
+            }
+            serialport::ErrorKind::Io(kind) => kind,
+            serialport::ErrorKind::InvalidInput | serialport::ErrorKind::Unknown => return None,
+        }
+    } else {
+        error.downcast_ref::<std::io::Error>()?.kind()
+    };
+    matches!(kind, ErrorKind::WouldBlock | ErrorKind::ResourceBusy)
+        .then_some(SerialPortFailure::PossiblyBusy)
+}

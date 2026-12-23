@@ -19,9 +19,9 @@ mod units;
 
 pub use bus::{BusTiming, FeetechBus, ServoBus, StateBlock};
 pub use rustypot::SerialTransport;
-#[cfg(feature = "os-serial-ports")]
-pub use serial::SerialBus;
 #[cfg(feature = "local-arm-discovery-and-commissioning")]
 pub(crate) use serial::{BAUD_RATE, open_serial};
+#[cfg(feature = "os-serial-ports")]
+pub use serial::{SerialBus, SerialPortFailure, serial_port_failure};
 pub use servos::Servos;
 pub use units::{radians_to_steps, steps_to_radians};
