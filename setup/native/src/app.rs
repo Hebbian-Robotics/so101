@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use hebbian_so101::calibration::STS3215_RESOLUTION;
 use hebbian_so101::commissioning::{
-    ARM_IDS, ArmFiles, HOME_GRIPPER, HOME_JOINTS, MOTOR_NAMES, Session, SessionView, Stage,
-    program_motor_id, restore_servos,
+    ARM_IDS, ArmFiles, HOME_GRIPPER, HOME_JOINTS, MOTOR_NAMES, Session, SessionView, SetupBus,
+    Stage, program_motor_id, restore_servos,
 };
 use hebbian_so101::discovery::{ControllerMatch, ControllerSerial, UsbController, discover};
 use hebbian_so101::driver::SerialBus;
@@ -157,25 +157,50 @@ impl MotorOrderCheck {
     }
 }
 
-pub struct Application {
+type DiscoverControllers = Box<dyn Fn(&Path) -> Result<Vec<ControllerMatch>> + Send>;
+type OpenBus<B> = Box<dyn Fn(&str, &[u8]) -> Result<B> + Send>;
+
+pub struct Application<B: SetupBus = SerialBus> {
     config: PathBuf,
     calibration_root: PathBuf,
     model: ModelVariant,
     auto_connect: bool,
-    session: Option<Session<SerialBus>>,
+    session: Option<Session<B>>,
     revision: u64,
     reset: ResetDecision,
     motor_order: MotorOrderCheck,
     retry_at: Option<Instant>,
     notice: String,
+    discover_controllers: DiscoverControllers,
+    open_bus: OpenBus<B>,
 }
 
-impl Application {
+impl Application<SerialBus> {
     pub fn new(
         config: PathBuf,
         root: PathBuf,
         model: ModelVariant,
         auto_connect: bool,
+    ) -> Result<Self> {
+        Self::with_io(
+            config,
+            root,
+            model,
+            auto_connect,
+            Box::new(discover),
+            Box::new(SerialBus::open),
+        )
+    }
+}
+
+impl<B: SetupBus> Application<B> {
+    fn with_io(
+        config: PathBuf,
+        root: PathBuf,
+        model: ModelVariant,
+        auto_connect: bool,
+        discover_controllers: DiscoverControllers,
+        open_bus: OpenBus<B>,
     ) -> Result<Self> {
         std::fs::create_dir_all(config.join("arms"))?;
         Ok(Self {
@@ -189,12 +214,14 @@ impl Application {
             motor_order: MotorOrderCheck::Idle,
             retry_at: None,
             notice: String::new(),
+            discover_controllers,
+            open_bus,
         })
     }
 
     pub fn controllers(&self) -> Result<Vec<ControllerChoice>> {
         let mut choices: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for item in discover(&self.config)? {
+        for item in (self.discover_controllers)(&self.config)? {
             let controller = match item {
                 ControllerMatch::Registered { controller, .. }
                 | ControllerMatch::Unregistered { controller } => controller,
@@ -236,7 +263,7 @@ impl Application {
             .with_context(|| format!("USB controller {} is absent or ambiguous", serial.as_str()))
     }
 
-    fn open_session(&self, serial: &str) -> Result<Session<SerialBus>> {
+    fn open_session(&self, serial: &str) -> Result<Session<B>> {
         let controller = self.controller(serial)?;
         let arm_directory = self.config.join("arms").join(controller.serial.as_str());
         let files = ArmFiles::new(
@@ -245,7 +272,7 @@ impl Application {
             controller.serial,
             self.model,
         );
-        Session::connect(SerialBus::open(&controller.port, &ARM_IDS)?, files)
+        Session::connect((self.open_bus)(&controller.port, &ARM_IDS)?, files)
     }
 
     fn connect(&mut self, serial: &str) -> Result<()> {
@@ -288,7 +315,7 @@ impl Application {
             self.session
                 .as_mut()
                 .context("No arm")?
-                .reconnect(SerialBus::open(&controller.port, &ARM_IDS)?)?;
+                .reconnect((self.open_bus)(&controller.port, &ARM_IDS)?)?;
             self.revision += 1;
         }
         let session = self.session.as_mut().context("No arm")?;
@@ -625,6 +652,227 @@ pub fn follower_motors() -> impl Serialize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type Registers = BTreeMap<&'static str, [i64; 6]>;
+    type SharedRegisters = std::sync::Arc<std::sync::Mutex<Registers>>;
+    type TestApplicationParts = (Application<SharedBus>, SharedRegisters, tempfile::TempDir);
+    type ReviewApplicationParts = (Application<SharedBus>, tempfile::TempDir, u64);
+
+    fn expect_error<T>(result: Result<T>, message: &str) -> Result<anyhow::Error> {
+        if let Err(error) = result {
+            Ok(error)
+        } else {
+            bail!("{message}")
+        }
+    }
+
+    struct SharedBus {
+        registers: SharedRegisters,
+    }
+
+    impl SharedBus {
+        fn new(registers: SharedRegisters) -> Self {
+            Self { registers }
+        }
+    }
+
+    impl SetupBus for SharedBus {
+        fn read(&mut self, ids: &[u8], register: &str) -> Result<Vec<i64>> {
+            let registers = self
+                .registers
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Test bus lock failed"))?;
+            let values = registers
+                .get(register)
+                .with_context(|| format!("Unknown register {register}"))?;
+            Ok(ids.iter().map(|&id| values[usize::from(id - 1)]).collect())
+        }
+
+        fn write(&mut self, id: u8, register: &str, value: i64) -> Result<()> {
+            let mut registers = self
+                .registers
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Test bus lock failed"))?;
+            registers
+                .get_mut(register)
+                .with_context(|| format!("Unknown register {register}"))?[usize::from(id - 1)] =
+                value;
+            Ok(())
+        }
+    }
+
+    fn initial_registers() -> Registers {
+        BTreeMap::from([
+            ("id", ARM_IDS.map(i64::from)),
+            ("torque_enable", [0; 6]),
+            ("present_position", [3800; 6]),
+            ("homing_offset", [0; 6]),
+            ("min_position_limit", [0; 6]),
+            ("max_position_limit", [4095; 6]),
+            ("operating_mode", [0; 6]),
+            ("p_coefficient", [0; 6]),
+            ("i_coefficient", [0; 6]),
+            ("d_coefficient", [0; 6]),
+            ("return_delay_time", [0; 6]),
+            ("maximum_acceleration", [0; 6]),
+            ("max_torque_limit", [1000; 6]),
+            ("protection_current", [0; 6]),
+            ("lock", [1; 6]),
+        ])
+    }
+
+    fn discover_board(_: &Path) -> Result<Vec<ControllerMatch>> {
+        let serial = ControllerSerial::parse("board")?;
+        Ok(vec![ControllerMatch::Registered {
+            controller: UsbController {
+                serial,
+                port: "/dev/so101-board".to_owned(),
+            },
+            directory: PathBuf::new(),
+        }])
+    }
+
+    fn test_application() -> Result<TestApplicationParts> {
+        let scratch = tempfile::tempdir()?;
+        let registers = std::sync::Arc::new(std::sync::Mutex::new(initial_registers()));
+        let opener_registers = std::sync::Arc::clone(&registers);
+        let app = Application::with_io(
+            scratch.path().join("setup"),
+            scratch.path().join("lerobot"),
+            ModelVariant::SoftGripperCamera,
+            false,
+            Box::new(discover_board),
+            Box::new(move |_, _| Ok(SharedBus::new(std::sync::Arc::clone(&opener_registers)))),
+        )?;
+        Ok((app, registers, scratch))
+    }
+
+    fn set_positions(registers: &SharedRegisters, positions: [i64; 6]) -> Result<()> {
+        registers
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Test bus lock failed"))?
+            .insert("present_position", positions);
+        Ok(())
+    }
+
+    fn application_in_review() -> Result<ReviewApplicationParts> {
+        let (mut app, registers, scratch) = test_application()?;
+        app.act(Action::Begin {
+            serial: "board".to_owned(),
+            skip_reset: true,
+        })?;
+        app.act(Action::StartSweep { joint_index: None })?;
+
+        app.act(Action::CheckMotorOrder)?;
+        let mut positions = [3800; 6];
+        positions[5] -= 100;
+        set_positions(&registers, positions)?;
+        app.act(Action::CheckMotorOrder)?;
+        assert_eq!(app.view()?.detected_base_motor, Some(6));
+        app.act(Action::ApplyDetectedMotorOrder)?;
+        assert_eq!(
+            app.session
+                .as_ref()
+                .context("Missing calibration session")?
+                .setup
+                .motor_ids
+                .ordered(),
+            [6, 5, 4, 3, 2, 1]
+        );
+
+        for position in [3300, 2800, 2300, 1800, 1300, 800, 500] {
+            set_positions(&registers, [position; 6])?;
+            app.poll();
+        }
+        let view = app.act(Action::FinishSweep)?;
+        assert_eq!(view.session.stage, Stage::Review);
+        let revision = view.review_revision.context("Missing review revision")?;
+        Ok((app, scratch, revision))
+    }
+
+    #[test]
+    fn save_requires_the_displayed_review_and_current_revision() -> Result<()> {
+        let (mut app, _scratch, revision) = application_in_review()?;
+
+        let unverified = app.act(Action::Save {
+            model_verified: false,
+            review_revision: revision,
+        });
+        let unverified = expect_error(unverified, "Saved without model verification")?;
+        assert!(
+            unverified
+                .to_string()
+                .contains("Review and confirm live calibration"),
+            "{unverified:#}"
+        );
+
+        let stale = app.act(Action::Save {
+            model_verified: true,
+            review_revision: revision.wrapping_add(1),
+        });
+        let stale = expect_error(stale, "Saved a stale review revision")?;
+        assert!(
+            stale.to_string().contains("Calibration changed"),
+            "{stale:#}"
+        );
+
+        let saved = app.act(Action::Save {
+            model_verified: true,
+            review_revision: revision,
+        })?;
+        assert_eq!(saved.session.stage, Stage::Saved);
+        Ok(())
+    }
+
+    #[test]
+    fn hardware_maintenance_requires_confirmation_and_no_active_calibration() -> Result<()> {
+        let (mut app, _registers, _scratch) = test_application()?;
+        let reset = expect_error(
+            app.standalone_reset("board", Some(1), false),
+            "Reset without confirmation",
+        )?;
+        assert!(reset.to_string().contains("pass --confirm"), "{reset:#}");
+        let program = expect_error(
+            app.program(&ProgramMotor {
+                port: "/dev/so101-board".to_owned(),
+                motor_id: 1,
+                isolated_motor: false,
+            }),
+            "Programmed without isolation confirmation",
+        )?;
+        assert!(
+            program.to_string().contains("isolated servo"),
+            "{program:#}"
+        );
+
+        app.act(Action::Begin {
+            serial: "board".to_owned(),
+            skip_reset: true,
+        })?;
+        let reset = expect_error(
+            app.standalone_reset("board", Some(1), true),
+            "Reset one motor during calibration",
+        )?;
+        assert!(
+            reset
+                .to_string()
+                .contains("Disconnect the current calibration"),
+            "{reset:#}"
+        );
+        let program = expect_error(
+            app.program(&ProgramMotor {
+                port: "/dev/so101-board".to_owned(),
+                motor_id: 1,
+                isolated_motor: true,
+            }),
+            "Programmed during calibration",
+        )?;
+        assert!(
+            program.to_string().contains("Disconnect calibration"),
+            "{program:#}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn motor_order_uses_physical_ids_and_ignores_small_motion_across_encoder_zero() -> Result<()> {

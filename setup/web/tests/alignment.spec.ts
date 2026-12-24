@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-function review(positionRadians = 0) {
+function review(positionRadians: number | number[] = 0) {
+  const positions = Array.isArray(positionRadians)
+    ? positionRadians
+    : Array(6).fill(positionRadians);
   return {
     model_variant: "soft-gripper-camera",
     stage: "review",
@@ -13,9 +16,9 @@ function review(positionRadians = 0) {
       "wrist_flex",
       "wrist_roll",
       "gripper",
-    ].map((name) => ({
+    ].map((name, index) => ({
       name,
-      position_radians: positionRadians,
+      position_radians: positions[index],
       range_min: 500,
       range_max: 3500,
       sign: 1,
@@ -57,17 +60,19 @@ for (const refresh of ["success", "unavailable", "invalid"] as const) {
     }, review());
 
     let chunks = 0;
-    let currentPosition = 0;
+    const positions = Array(6).fill(0);
     await page.route("**/api/action", async (route) => {
       const action = route.request().postDataJSON();
       chunks += 1;
-      currentPosition += action.delta_radians;
+      expect(action).toMatchObject({ action: "adjust_joint", index: 0 });
+      expect(Math.abs(action.delta_radians)).toBeLessThanOrEqual(0.1 + 1e-12);
+      positions[action.index] += action.delta_radians;
       if (chunks === 2) {
         // The second request applied, but its response was lost. Replaying the
         // first successful payload would still leave the display out of date.
         await route.abort();
       } else {
-        await route.fulfill({ json: review(currentPosition) });
+        await route.fulfill({ json: review(positions) });
       }
     });
 
@@ -82,7 +87,7 @@ for (const refresh of ["success", "unavailable", "invalid"] as const) {
       if (refresh === "unavailable") await route.abort();
       else {
         await route.fulfill({
-          json: refresh === "success" ? review(currentPosition) : {},
+          json: refresh === "success" ? review(positions) : {},
         });
       }
     });
@@ -123,7 +128,7 @@ for (const refresh of ["success", "unavailable", "invalid"] as const) {
           streams: { deliver(view: unknown): void }[];
         };
         source.streams.at(-1)?.deliver(currentView);
-      }, review(currentPosition));
+      }, review(positions));
     }
 
     await expect(angle).toHaveText("10.0°");

@@ -412,8 +412,9 @@ fn read_web_asset(root: &Path, name: &str) -> Option<Vec<u8>> {
     }) {
         return None;
     }
+    let root = root.canonicalize().ok()?;
     let path = root.join(name).canonicalize().ok()?;
-    if !path.starts_with(root) || !path.is_file() {
+    if !path.starts_with(&root) || !path.is_file() {
         return None;
     }
     std::fs::read(path).ok()
@@ -604,12 +605,19 @@ mod tests {
         for position in [1, 2] {
             let response = events(State(state.clone())).await.into_response();
             let mut body = response.into_body().into_data_stream();
-            assert!(
-                tokio::time::timeout(Duration::from_millis(20), body.next())
-                    .await
-                    .is_err(),
-                "A new event stream replayed the cached sample"
-            );
+            {
+                let next = body.next();
+                tokio::pin!(next);
+                let waker = std::task::Waker::noop();
+                let mut context = std::task::Context::from_waker(waker);
+                assert!(
+                    matches!(
+                        std::future::Future::poll(next.as_mut(), &mut context),
+                        std::task::Poll::Pending
+                    ),
+                    "A new event stream replayed the cached sample"
+                );
+            }
             let payload = json!({"position_radians": position}).to_string();
             publish.send_replace(Update {
                 event: "view",
@@ -627,6 +635,21 @@ mod tests {
             });
         }
         Ok(())
+    }
+
+    fn raw_get(host: &str, address: &ServiceAddress, path: &str) -> Result<String> {
+        use std::io::{Read, Write as _};
+
+        let mut stream =
+            std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, address.port))?;
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        let mut response = [0; 4096];
+        let length = stream.read(&mut response)?;
+        Ok(String::from_utf8_lossy(&response[..length]).into_owned())
     }
 
     fn open_browser_session(browser: &ureq::Agent, address: &ServiceAddress) -> Result<String> {
@@ -671,6 +694,30 @@ mod tests {
             .context("Invalid cookie")?
             .to_owned();
         Ok(cookie)
+    }
+
+    #[cfg(not(embedded_web_assets))]
+    #[test]
+    fn web_assets_cannot_escape_their_root() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("web");
+        std::fs::create_dir_all(root.join("nested"))?;
+        std::fs::write(root.join("index.html"), "public")?;
+        std::fs::write(scratch.path().join("secret.txt"), "secret")?;
+        assert_eq!(
+            read_web_asset(&root, "index.html"),
+            Some(b"public".to_vec())
+        );
+        for name in [
+            "../secret.txt",
+            "nested/../../secret.txt",
+            ".hidden",
+            "nested//index.html",
+            "nested\\index.html",
+        ] {
+            assert_eq!(read_web_asset(&root, name), None, "served {name}");
+        }
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -731,21 +778,34 @@ mod tests {
                 let terminal_state = client.get("/api/state")?;
                 assert_eq!(terminal_state["stage"], "disconnected");
                 assert_eq!(terminal_state["stage"], browser_state["stage"]);
-
                 let cross_origin_action = browser
                     .post(format!("{}/api/action", address.url()))
                     .header(header::COOKIE, &cookie)
                     .header(header::ORIGIN, "https://other.example")
                     .send_json(&Action::Disconnect)?;
                 assert_eq!(cross_origin_action.status(), StatusCode::UNAUTHORIZED);
-
+                for (header_name, value) in [
+                    (header::AUTHORIZATION, "Bearer wrong-token"),
+                    (header::COOKIE, "so101_session=wrong-token"),
+                ] {
+                    let rejected = browser
+                        .get(format!("{}/api/state", address.url()))
+                        .header(header_name, value)
+                        .call()?;
+                    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+                }
+                let wrong_host = raw_get(&format!("localhost:{}", address.port), &address, "/")?;
+                assert!(
+                    wrong_host.starts_with("HTTP/1.1 403"),
+                    "wrong host was not rejected: {}",
+                    wrong_host.lines().next().unwrap_or_default()
+                );
                 let unknown_action = browser
                     .post(format!("{}/api/action", address.url()))
                     .header(header::COOKIE, &cookie)
                     .header(header::ORIGIN, address.url())
                     .send_json(serde_json::json!({"action": "enable_torque"}))?;
                 assert_eq!(unknown_action.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
                 let rejected_save = client.act(&Action::Save {
                     model_verified: true,
                     review_revision: 0,

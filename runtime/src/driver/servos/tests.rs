@@ -67,32 +67,33 @@ struct FakeBus {
 
 impl FakeBus {
     fn healthy() -> Self {
-        let mut registers = HashMap::new();
+        let mut bus = Self::default();
         for id in 1..=3_u8 {
-            for (name, value) in [
-                ("torque_enable", 0),
-                ("homing_offset", 10 * i64::from(id)),
-                ("min_position_limit", 500),
-                ("max_position_limit", 3500),
-                ("operating_mode", 0),
-                ("p_coefficient", 16),
-                ("i_coefficient", 0),
-                ("d_coefficient", 32),
-                ("present_voltage", 120),
-                ("present_load", 0),
-                ("return_delay_time", 0),
-                ("status", 0),
-                ("packet_status", 0),
-                ("present_temperature", 30),
-                ("present_position", 2047),
-                ("goal_position", 0),
-            ] {
-                registers.insert((id, name.to_owned()), value);
-            }
+            bus.add_healthy_motor(id);
         }
-        Self {
-            registers,
-            ..Self::default()
+        bus
+    }
+
+    fn add_healthy_motor(&mut self, id: u8) {
+        for (name, value) in [
+            ("torque_enable", 0),
+            ("homing_offset", 10 * i64::from(id)),
+            ("min_position_limit", 500),
+            ("max_position_limit", 3500),
+            ("operating_mode", 0),
+            ("p_coefficient", 16),
+            ("i_coefficient", 0),
+            ("d_coefficient", 32),
+            ("present_voltage", 120),
+            ("present_load", 0),
+            ("return_delay_time", 0),
+            ("status", 0),
+            ("packet_status", 0),
+            ("present_temperature", 30),
+            ("present_position", 2047),
+            ("goal_position", 0),
+        ] {
+            self.registers.insert((id, name.to_owned()), value);
         }
     }
 
@@ -198,32 +199,142 @@ fn servos(bus: FakeBus) -> Servos<FakeBus> {
     Servos::new(bus, config()).unwrap()
 }
 
-#[test]
-fn malformed_runtime_configuration_is_refused_before_constructing_servos() {
-    #[track_caller]
-    fn reject(invalidate: impl FnOnce(&mut FeetechConfig)) {
-        let mut invalid = config();
-        invalidate(&mut invalid);
-        assert!(Servos::new(FakeBus::healthy(), invalid).is_err());
-    }
+type ConfigCase = (&'static str, fn(&mut FeetechConfig));
 
-    reject(|config| config.joints[0].offset_radians = f64::NAN);
-    reject(|config| config.min_voltage_volts = f64::NAN);
-    reject(|config| config.max_voltage_volts = f64::INFINITY);
-    reject(|config| config.max_temperature_celsius = f64::NAN);
-    reject(|config| config.max_temperature_celsius = -1.0);
-    reject(|config| config.min_voltage_volts = -1.0);
-    reject(|config| config.joints.clear());
-    reject(|config| config.joints[1].id = config.joints[0].id);
-    reject(|config| config.passive_motor_ids.push(1));
-    reject(|config| config.passive_motor_ids = vec![4, 4]);
-    reject(|config| config.joints[0].id = 254);
-    reject(|config| config.joints[0].calibration.range_max = 4096);
-    reject(|config| config.joints[0].calibration.homing_offset = 2048);
-    reject(|config| config.joints[0].expected_gains.p = 256);
-    reject(|config| config.expected_return_delay_time = Some(256));
+#[track_caller]
+fn reject_malformed_config(
+    case: &str,
+    fragment: &str,
+    invalidate: impl FnOnce(&mut FeetechConfig),
+) {
+    let mut invalid = config();
+    invalidate(&mut invalid);
+    let Err(error) = Servos::new(FakeBus::healthy(), invalid) else {
+        panic!("Accepted malformed configuration: {case}");
+    };
+    assert!(error.to_string().contains(fragment), "{case}: {error:#}");
+}
+
+#[test]
+fn malformed_environment_configuration_is_refused_before_constructing_servos() {
+    reject_malformed_config(
+        "joint offset NaN",
+        "offset must be finite",
+        |config: &mut FeetechConfig| {
+            config.joints[0].offset_radians = f64::NAN;
+        },
+    );
+    let positive_finite_cases: [ConfigCase; 5] = [
+        ("minimum voltage NaN", |config| {
+            config.min_voltage_volts = f64::NAN;
+        }),
+        ("maximum voltage infinite", |config| {
+            config.max_voltage_volts = f64::INFINITY;
+        }),
+        ("temperature NaN", |config| {
+            config.max_temperature_celsius = f64::NAN;
+        }),
+        ("negative temperature", |config| {
+            config.max_temperature_celsius = -1.0;
+        }),
+        ("negative minimum voltage", |config| {
+            config.min_voltage_volts = -1.0;
+        }),
+    ];
+    for (case, invalidate) in positive_finite_cases {
+        reject_malformed_config(case, "positive and finite", invalidate);
+    }
+    reject_malformed_config(
+        "empty voltage range",
+        "voltage range is empty",
+        |config: &mut FeetechConfig| {
+            config.min_voltage_volts = config.max_voltage_volts;
+        },
+    );
+}
+
+#[test]
+fn malformed_motor_configuration_is_refused_before_constructing_servos() {
+    reject_malformed_config(
+        "no joints",
+        "no joint motors",
+        |config: &mut FeetechConfig| config.joints.clear(),
+    );
+    reject_malformed_config(
+        "repeated joint id",
+        "reserved or repeated",
+        |config: &mut FeetechConfig| {
+            config.joints[1].id = config.joints[0].id;
+        },
+    );
+    reject_malformed_config(
+        "driven passive overlap",
+        "reserved or repeated",
+        |config: &mut FeetechConfig| {
+            config.passive_motor_ids.push(1);
+        },
+    );
+    reject_malformed_config(
+        "repeated passive id",
+        "reserved or repeated",
+        |config: &mut FeetechConfig| {
+            config.passive_motor_ids = vec![4, 4];
+        },
+    );
+    reject_malformed_config(
+        "reserved id",
+        "reserved or repeated",
+        |config: &mut FeetechConfig| {
+            config.joints[0].id = 254;
+        },
+    );
+    reject_malformed_config(
+        "invalid sign",
+        "sign must be 1 or -1",
+        |config: &mut FeetechConfig| {
+            config.joints[0].sign = 0;
+        },
+    );
+    let range_cases: [ConfigCase; 2] = [
+        ("range above encoder", |config| {
+            config.joints[0].calibration.range_max = 4096;
+        }),
+        ("empty calibrated range", |config| {
+            config.joints[0].calibration.range_min = config.joints[0].calibration.range_max;
+        }),
+    ];
+    for (case, invalidate) in range_cases {
+        reject_malformed_config(case, "invalid calibrated range", invalidate);
+    }
+    reject_malformed_config(
+        "invalid homing offset",
+        "homing offset",
+        |config: &mut FeetechConfig| {
+            config.joints[0].calibration.homing_offset = 2048;
+        },
+    );
+    reject_malformed_config(
+        "oversized gain",
+        "position gains",
+        |config: &mut FeetechConfig| {
+            config.joints[0].expected_gains.p = 256;
+        },
+    );
+    reject_malformed_config(
+        "oversized return delay",
+        "return delay",
+        |config: &mut FeetechConfig| {
+            config.expected_return_delay_time = Some(256);
+        },
+    );
     for force in [f64::NAN, 1.01, 0.0] {
-        reject(|config| config.gripper.as_mut().unwrap().force_fraction = force);
+        reject_malformed_config(
+            "invalid gripper force",
+            "Gripper force fraction",
+            |config: &mut FeetechConfig| {
+                config.gripper.as_mut().unwrap().force_fraction = force;
+            },
+        );
     }
 }
 
@@ -440,6 +551,10 @@ fn feedback_converts_steps_loads_and_the_gripper() {
     bus.set(2, "present_load", 400);
     bus.set(3, "present_position", 2047);
     let mut arm = servos(bus);
+    let started = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap();
+    arm.started = started;
     let feedback = arm.read_feedback().unwrap();
     assert!((feedback.positions[0] - (PI / 4.0 + 0.1)).abs() < 1e-3);
     assert!((feedback.positions[1] - (0.1 - PI / 2.0)).abs() < 1e-3);
@@ -447,7 +562,17 @@ fn feedback_converts_steps_loads_and_the_gripper() {
     assert!((feedback.efforts[0] + 25.0).abs() < 1e-9);
     assert!((feedback.efforts[1] + 40.0).abs() < 1e-9);
     assert!((feedback.gripper_angle.unwrap() - 0.1).abs() < 1e-9);
+    assert_eq!(feedback.velocities.len(), 2);
+    assert!(feedback.velocities.iter().all(|velocity| *velocity == 0.0));
     assert!(feedback.fault.is_none());
+
+    arm.bus.set(1, "present_position", 2047 + 1024);
+    arm.started = started
+        .checked_sub(std::time::Duration::from_millis(100))
+        .unwrap();
+    let moving = arm.read_feedback().unwrap();
+    assert!(moving.velocities[0] > 0.0);
+    assert_eq!(moving.velocities[1], 0.0);
 }
 
 #[test]
@@ -483,13 +608,38 @@ fn packet_alarm_is_reported_even_when_register_status_is_clear() {
 #[test]
 fn runtime_voltage_limits_apply_to_every_driven_motor() {
     for motor in [1, 2, 3] {
+        for (register_voltage, expected) in [(90, "9.0V"), (140, "14.0V")] {
+            let mut bus = FakeBus::healthy();
+            bus.set(motor, "present_voltage", register_voltage);
+            let fault = servos(bus).read_feedback().unwrap().fault.unwrap();
+            assert!(
+                fault.contains(&format!("{motor}: supply voltage {expected}")),
+                "{fault}"
+            );
+        }
+    }
+}
+
+#[test]
+fn severe_voltage_requires_a_healthy_confirmation() {
+    for (initial_voltage, expected_voltage) in [(90, 9.0), (140, 14.0)] {
         let mut bus = FakeBus::healthy();
-        bus.set(motor, "present_voltage", 90);
-        let fault = servos(bus).read_feedback().unwrap().fault.unwrap();
+        bus.set(2, "present_voltage", initial_voltage);
+        bus.confirmation_override = Some((2, 30, 120));
+        let feedback = servos(bus).read_feedback().unwrap();
         assert!(
-            fault.contains(&format!("{motor}: supply voltage 9.0V")),
-            "{fault}"
+            feedback.fault.is_none(),
+            "{initial_voltage}: {:?}",
+            feedback.fault
         );
+        assert_eq!(feedback.voltages_volts[1], expected_voltage);
+        assert_eq!(feedback.environment_confirmations.len(), 1);
+        assert_eq!(feedback.environment_confirmations[0].voltage_volts, 12.0);
+
+        let mut unconfirmed = FakeBus::healthy();
+        unconfirmed.set(2, "present_voltage", initial_voltage);
+        let fault = servos(unconfirmed).read_feedback().unwrap().fault.unwrap();
+        assert!(fault.contains("2: supply voltage"), "{fault}");
     }
 }
 
@@ -616,6 +766,35 @@ fn losing_torque_after_enabling_is_a_fault() {
     std::thread::sleep(TORQUE_READ_INTERVAL);
     let fault = arm.read_feedback().unwrap().fault.unwrap();
     assert!(fault.contains("torque off"), "{fault}");
+}
+
+#[test]
+fn passive_motors_must_start_and_end_torque_free_without_joining_feedback() {
+    let mut bus = FakeBus::healthy();
+    bus.add_healthy_motor(4);
+    bus.set(4, "torque_enable", 1);
+    let mut passive_config = config();
+    passive_config.passive_motor_ids = vec![4];
+    let Err(error) = Servos::new(bus, passive_config.clone())
+        .unwrap()
+        .preflight()
+    else {
+        panic!("Preflight accepted a powered passive motor");
+    };
+    assert!(error.to_string().contains("torque off"), "{error:#}");
+
+    let mut bus = FakeBus::healthy();
+    bus.add_healthy_motor(4);
+    let mut arm = Servos::new(bus, passive_config).unwrap();
+    arm.enable().unwrap();
+    assert_eq!(arm.bus.registers[&(4, "torque_enable".into())], 0);
+    let feedback = arm.read_feedback().unwrap();
+    assert_eq!(feedback.positions.len(), 2);
+    assert_eq!(feedback.temperatures_celsius.len(), 3);
+
+    arm.bus.set(4, "torque_enable", 1);
+    arm.release().unwrap();
+    assert_eq!(arm.bus.registers[&(4, "torque_enable".into())], 0);
 }
 
 #[test]

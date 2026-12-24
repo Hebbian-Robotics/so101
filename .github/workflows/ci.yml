@@ -36,6 +36,7 @@ jobs:
           filters: |
             runtime:
               - 'runtime/**'
+              - 'models/soft-gripper-camera/servo_response.toml'
               - '.cargo/**'
               - '.github/workflows/**'
             native:
@@ -43,6 +44,7 @@ jobs:
               - 'setup/web/**'
               - 'setup/assets/robot/**'
               - 'runtime/**'
+              - 'models/soft-gripper-camera/servo_response.toml'
               - '.cargo/**'
               - 'package.json'
               - 'pnpm-*.yaml'
