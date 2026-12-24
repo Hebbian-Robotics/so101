@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use hebbian_so101::calibration::{calibrated_joint_limits, load_calibration};
+use hebbian_so101::calibration::{CalibrationId, calibrated_joint_limits};
 use hebbian_so101::config::load_arm_config;
 use hebbian_so101::registry::{CalibrationInstallation, install_calibration};
 use hebbian_so101::settings::{FeetechSettings, Sign};
@@ -29,10 +29,13 @@ impl Drop for Files {
     }
 }
 
-fn settings() -> FeetechSettings {
-    FeetechSettings {
+fn settings() -> Result<FeetechSettings> {
+    Ok(FeetechSettings {
         ports: BTreeMap::from([("arm".to_owned(), "/dev/so101-arm".to_owned())]),
-        calibration_ids: BTreeMap::from([("arm".to_owned(), "so101_arm".to_owned())]),
+        calibration_ids: BTreeMap::from([(
+            "arm".to_owned(),
+            CalibrationId::new("so101_arm").map_err(anyhow::Error::msg)?,
+        )]),
         motor_ids: vec![1, 2, 3, 4, 5],
         passive_motor_ids: vec![],
         gripper_motor_id: Some(6),
@@ -49,7 +52,7 @@ fn settings() -> FeetechSettings {
             Sign::Positive,
         ],
         joint_offsets_radians: vec![0.0; 5],
-    }
+    })
 }
 
 fn calibration_entries() -> serde_json::Value {
@@ -97,7 +100,7 @@ fn registry_installation_never_replaces_differing_local_calibration() -> Result<
     let source = root.0.join("registry-calibration.json");
     let entries = calibration_entries();
     std::fs::write(&source, serde_json::to_vec_pretty(&entries)?)?;
-    let settings = settings();
+    let settings = settings()?;
 
     let installed = install_calibration(&source, &settings, "arm", &root.0)?;
     let CalibrationInstallation::Installed(destination) = installed else {
@@ -122,8 +125,7 @@ fn registry_installation_never_replaces_differing_local_calibration() -> Result<
 }
 
 #[test]
-fn calibration_ids_stay_inside_the_lerobot_calibration_directory() -> Result<()> {
-    let root = Files::new()?;
+fn calibration_ids_reject_paths_at_the_input_boundary() -> Result<()> {
     for calibration_id in [
         "../escape",
         "nested/escape",
@@ -131,24 +133,23 @@ fn calibration_ids_stay_inside_the_lerobot_calibration_directory() -> Result<()>
         "/escape",
         "",
     ] {
-        let mut settings = settings();
-        settings
-            .calibration_ids
-            .insert("arm".to_owned(), calibration_id.to_owned());
-        let error = expect_error(
-            load_calibration(&settings, "arm", &root.0),
-            &format!("Accepted calibration id {calibration_id:?}"),
-        )?;
+        let serialized = serde_json::to_string(calibration_id)?;
+        let Err(error) = serde_json::from_str::<CalibrationId>(&serialized) else {
+            anyhow::bail!("Accepted calibration id {calibration_id:?}");
+        };
         assert!(error.to_string().contains("single file name"), "{error:#}");
     }
-    assert!(!root.0.join("escape.json").exists());
+    assert_eq!(
+        serde_json::from_str::<CalibrationId>("\"so101_arm\"")?.as_str(),
+        "so101_arm"
+    );
     Ok(())
 }
 
 #[test]
 fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Result<()> {
     let root = Files::new()?;
-    let settings = settings();
+    let settings = settings()?;
     write_calibration(&root.0, "so101_arm", &calibration_entries())?;
 
     let config = load_arm_config(Some(0.5), &settings, "arm", &root.0)?;
@@ -161,7 +162,7 @@ fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Resul
             .collect::<Vec<_>>(),
         [1, 2, 3, 4, 5]
     );
-    assert_eq!(config.joints[1].sign, -1);
+    assert_eq!(config.joints[1].sign, Sign::Negative);
     assert_eq!(config.joints[1].expected_gains.p, 32);
     assert_eq!(config.joints[2].expected_gains.p, 32);
     assert_eq!(
@@ -169,6 +170,14 @@ fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Resul
         Some(6)
     );
     config.validate()?;
+    let error = expect_error(
+        load_arm_config(Some(0.0), &settings, "arm", &root.0),
+        "Accepted a zero gripper force fraction",
+    )?;
+    assert!(
+        error.to_string().contains("Gripper force fraction"),
+        "{error:#}"
+    );
 
     let limits = calibrated_joint_limits(&settings, "arm", &root.0)?;
     assert_eq!(limits.len(), 5);
@@ -202,10 +211,14 @@ fn setup_files_reject_the_wrong_arm_and_unusable_model_values() -> Result<()> {
             "serial = \"board\"\n[gripper]\nclosed_position_radians = 1.0\nopen_position_radians = 1.0\n",
             "Invalid gripper endpoints",
         ),
+        (
+            "serial = \"board\"\n[motor_ids]\nshoulder_pan = 1\nshoulder_lift = 2\nelbow_flex = 3\nwrist_flex = 4\nwrist_roll = 5\ngripper = 5\n",
+            "Motor mapping must use IDs 1-6 exactly once",
+        ),
     ] {
         std::fs::write(&path, contents)?;
         let error = expect_error(ArmSetup::load(&path, "board"), "Accepted an unusable setup")?;
-        assert!(error.to_string().contains(fragment), "{error:#}");
+        assert!(format!("{error:#}").contains(fragment), "{error:#}");
     }
 
     std::fs::write(&path, "serial = \"board\"\n")?;

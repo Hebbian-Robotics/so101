@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 
+use crate::calibration::CalibrationId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "i64", into = "i32")]
 pub enum Sign {
@@ -40,6 +42,24 @@ impl Sign {
     }
 }
 
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Sign {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Sign".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "integer",
+            "enum": [-1, 1],
+        })
+    }
+}
+
 fn positive_sign() -> Sign {
     Sign::Positive
 }
@@ -51,7 +71,7 @@ pub struct FeetechSettings {
     /// Serial port per arm; use stable udev names, not /dev/ttyACM*.
     pub ports: BTreeMap<String, String>,
     /// `LeRobot` calibration id per arm, the file name under its calibration folder.
-    pub calibration_ids: BTreeMap<String, String>,
+    pub calibration_ids: BTreeMap<String, CalibrationId>,
     pub motor_ids: Vec<u8>,
     /// Motors on the bus that stay torque-free.
     pub passive_motor_ids: Vec<u8>,

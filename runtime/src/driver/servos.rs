@@ -213,7 +213,7 @@ impl<B: ServoBus> Servos<B> {
         }
         if let Some(expected) = self.config.expected_return_delay_time {
             let delays = self.read_driven("return_delay_time")?;
-            if delays.iter().any(|delay| *delay != expected) {
+            if delays.iter().any(|delay| *delay != i64::from(expected)) {
                 bail!(
                     "Return_Delay_Time is {delays:?}, expected {expected} on every driven motor; \
                      each unit adds 2 us per motor to every read"
@@ -226,7 +226,7 @@ impl<B: ServoBus> Servos<B> {
         for (index, motor) in motors.iter().enumerate() {
             let gains = &motor.expected_gains;
             if [proportional[index], integral[index], derivative[index]]
-                != [gains.p, gains.i, gains.d]
+                != [i64::from(gains.p), i64::from(gains.i), i64::from(gains.d)]
             {
                 bail!(
                     "Motor {} has unexpected position gains {:?}",
@@ -432,7 +432,7 @@ impl<B: ServoBus> Servos<B> {
                 .iter()
                 .zip(&blocks)
                 .map(|(motor, block)| {
-                    f64::from(motor.sign) * numeric::register_value(block.load)
+                    f64::from(motor.sign.as_integer()) * numeric::register_value(block.load)
                         / LOAD_UNITS_PER_PERCENT
                 }),
         );
@@ -486,7 +486,7 @@ impl<B: ServoBus> Servos<B> {
             "Motor torque changed during recovery checks"
         );
         if let Some(gripper) = &self.config.gripper {
-            let limit = numeric::rounded(gripper.force_fraction * 1000.0);
+            let limit = numeric::rounded(gripper.force_fraction.as_f64() * 1000.0);
             self.bus
                 .write(&[gripper.motor.id], "torque_limit", &[limit])?;
         }
@@ -687,7 +687,7 @@ impl<B: ServoBus> Servos<B> {
             let id = [gripper.motor.id];
             let present = self.bus.read(&id, "present_position")?;
             self.bus.write(&id, "goal_position", &present)?;
-            let limit = numeric::rounded(gripper.force_fraction * 1000.0);
+            let limit = numeric::rounded(gripper.force_fraction.as_f64() * 1000.0);
             self.bus.write(&id, "torque_limit", &[limit])?;
         }
         // Capture and verify raw goals immediately before torque-on, so the

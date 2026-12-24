@@ -54,7 +54,7 @@ impl So101Joint {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MotorIds {
     shoulder_pan: u8,
@@ -63,6 +63,35 @@ pub struct MotorIds {
     wrist_flex: u8,
     wrist_roll: u8,
     gripper: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MotorIdsRepresentation {
+    shoulder_pan: u8,
+    shoulder_lift: u8,
+    elbow_flex: u8,
+    wrist_flex: u8,
+    wrist_roll: u8,
+    gripper: u8,
+}
+
+impl<'de> Deserialize<'de> for MotorIds {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = MotorIdsRepresentation::deserialize(deserializer)?;
+        Self::from_joint_order([
+            raw.shoulder_pan,
+            raw.shoulder_lift,
+            raw.elbow_flex,
+            raw.wrist_flex,
+            raw.wrist_roll,
+            raw.gripper,
+        ])
+        .map_err(serde::de::Error::custom)
+    }
 }
 
 impl Default for MotorIds {
@@ -110,7 +139,12 @@ impl MotorIds {
             wrist_roll,
             gripper,
         };
-        mapping.validate()?;
+        let mut ids = mapping.ordered();
+        ids.sort_unstable();
+        ensure!(
+            ids == [1, 2, 3, 4, 5, 6],
+            "Motor mapping must use IDs 1-6 exactly once"
+        );
         Ok(mapping)
     }
 
@@ -140,16 +174,6 @@ impl MotorIds {
         So101Joint::ALL
             .into_iter()
             .find(|&joint| self.motor_id(joint) == motor_id)
-    }
-
-    pub fn validate(self) -> anyhow::Result<()> {
-        let mut ids = self.ordered();
-        ids.sort_unstable();
-        ensure!(
-            ids == [1, 2, 3, 4, 5, 6],
-            "Motor mapping must use IDs 1-6 exactly once"
-        );
-        Ok(())
     }
 }
 
@@ -242,7 +266,6 @@ impl ArmSetup {
                     > 0.0,
             "Invalid gripper endpoints"
         );
-        self.motor_ids.validate()?;
         Ok(())
     }
 }

@@ -62,13 +62,61 @@ pub fn lerobot_calibration_root() -> PathBuf {
     hugging_face_home.join("lerobot").join("calibration")
 }
 
+/// A `LeRobot` calibration identifier: one file name, never a path.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct CalibrationId(String);
+
+impl CalibrationId {
+    /// # Errors
+    /// The identifier is empty or contains path components.
+    pub fn new(id: impl Into<String>) -> Result<Self, String> {
+        let id = id.into();
+        if !id.contains(['/', '\\'])
+            && matches!(
+                Path::new(&id).components().next(),
+                Some(Component::Normal(_))
+            )
+        {
+            Ok(Self(id))
+        } else {
+            Err("Calibration ID must be a single file name".to_owned())
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for CalibrationId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(feature = "local-arm-discovery-and-commissioning")]
+impl From<&crate::discovery::ControllerSerial> for CalibrationId {
+    fn from(serial: &crate::discovery::ControllerSerial) -> Self {
+        // ControllerSerial admits only ASCII alphanumerics, '-' and '_'.
+        Self(format!("so101_{}", serial.as_str()))
+    }
+}
+
 /// Where `LeRobot` keeps an SO follower's calibration under its calibration root.
 #[must_use]
-pub fn so_follower_calibration_path(calibration_root: &Path, calibration_id: &str) -> PathBuf {
+pub fn so_follower_calibration_path(
+    calibration_root: &Path,
+    calibration_id: &CalibrationId,
+) -> PathBuf {
     calibration_root
         .join("robots")
         .join("so_follower")
-        .join(format!("{calibration_id}.json"))
+        .join(format!("{}.json", calibration_id.as_str()))
 }
 
 /// The arm's calibration entries by motor id; every driven motor must have one.
@@ -95,14 +143,6 @@ pub(crate) fn calibration_path_for_arm(
         .calibration_ids
         .get(arm)
         .with_context(|| format!("No calibration id for arm {arm}"))?;
-    ensure!(
-        !calibration_id.contains(['/', '\\'])
-            && matches!(
-                Path::new(calibration_id).components().next(),
-                Some(Component::Normal(_))
-            ),
-        "Calibration ID must be a single file name"
-    );
     Ok(so_follower_calibration_path(
         calibration_root,
         calibration_id,
