@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -151,6 +152,30 @@ struct HttpState {
 
 type HttpError = (StatusCode, Json<Value>);
 type HttpResult<T> = Result<T, HttpError>;
+
+/// A JSON request body whose rejection uses the API's `{ "message": … }` error
+/// shape, so clients can show why a value was refused.
+struct JsonRequest<T>(T);
+
+impl<S, T> FromRequest<S> for JsonRequest<T>
+where
+    S: Send + Sync,
+    Json<T>: FromRequest<S, Rejection = JsonRejection>,
+{
+    type Rejection = HttpError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(request, state).await {
+            Ok(Json(value)) => Ok(Self(value)),
+            Err(rejection) => {
+                let status = rejection.status();
+                // The root cause is the domain error without axum's decoding preamble.
+                let message = anyhow::Error::from(rejection).root_cause().to_string();
+                Err((status, Json(json!({ "message": message }))))
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 struct Update {
@@ -447,7 +472,7 @@ fn bad_request(error: impl std::fmt::Display) -> HttpError {
 
 async fn action(
     State(state): State<HttpState>,
-    Json(action): Json<Action>,
+    JsonRequest(action): JsonRequest<Action>,
 ) -> HttpResult<impl IntoResponse> {
     perform(state, move |app| app.act(action)).await
 }
@@ -470,7 +495,7 @@ async fn motor_id_options() -> HttpResult<Json<Value>> {
 
 async fn program_motor(
     State(state): State<HttpState>,
-    Json(request): Json<ProgramMotor>,
+    JsonRequest(request): JsonRequest<ProgramMotor>,
 ) -> HttpResult<impl IntoResponse> {
     perform(state, move |app| {
         Ok(json!({ "motor_id": app.program(&request)? }))
@@ -480,7 +505,7 @@ async fn program_motor(
 
 async fn reset(
     State(state): State<HttpState>,
-    Json(request): Json<ResetRequest>,
+    JsonRequest(request): JsonRequest<ResetRequest>,
 ) -> HttpResult<impl IntoResponse> {
     perform(state, move |app| Ok(json!({ "backups": app.standalone_reset(&request.serial, request.motor_id, request.confirmed)? }))).await
 }
@@ -696,6 +721,40 @@ mod tests {
         Ok(cookie)
     }
 
+    fn assert_rejected_actions_are_explained(client: &Client) -> Result<()> {
+        let duplicate_mapping = client.post(
+            "/api/action",
+            &json!({
+                "action": "map_motor_ids",
+                "motor_ids": {
+                    "shoulder_pan": 1,
+                    "shoulder_lift": 2,
+                    "elbow_flex": 3,
+                    "wrist_flex": 4,
+                    "wrist_roll": 5,
+                    "gripper": 5,
+                },
+            }),
+        );
+        let error = duplicate_mapping
+            .err()
+            .context("The service accepted a duplicate motor mapping")?;
+        assert_eq!(
+            error.to_string(),
+            "Motor mapping must use IDs 1-6 exactly once"
+        );
+
+        let rejected_save = client.act(&Action::Save {
+            model_verified: true,
+            review_revision: 0,
+        });
+        let error = rejected_save
+            .err()
+            .context("The service accepted a save without an arm")?;
+        assert!(error.to_string().contains("Connect an arm first"));
+        Ok(())
+    }
+
     #[cfg(not(embedded_web_assets))]
     #[test]
     fn web_assets_cannot_escape_their_root() -> Result<()> {
@@ -806,14 +865,7 @@ mod tests {
                     .header(header::ORIGIN, address.url())
                     .send_json(serde_json::json!({"action": "enable_torque"}))?;
                 assert_eq!(unknown_action.status(), StatusCode::UNPROCESSABLE_ENTITY);
-                let rejected_save = client.act(&Action::Save {
-                    model_verified: true,
-                    review_revision: 0,
-                });
-                let error = rejected_save
-                    .err()
-                    .context("The service accepted a save without an arm")?;
-                assert!(error.to_string().contains("Connect an arm first"));
+                assert_rejected_actions_are_explained(&client)?;
                 Ok::<_, anyhow::Error>(())
             })
             .await?
