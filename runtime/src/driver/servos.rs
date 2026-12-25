@@ -486,7 +486,7 @@ impl<B: ServoBus> Servos<B> {
             "Motor torque changed during recovery checks"
         );
         if let Some(gripper) = &self.config.gripper {
-            let limit = numeric::rounded(gripper.force_fraction.as_f64() * 1000.0);
+            let limit = numeric::rounded(gripper.force_fraction * 1000.0);
             self.bus
                 .write(&[gripper.motor.id], "torque_limit", &[limit])?;
         }
@@ -687,7 +687,7 @@ impl<B: ServoBus> Servos<B> {
             let id = [gripper.motor.id];
             let present = self.bus.read(&id, "present_position")?;
             self.bus.write(&id, "goal_position", &present)?;
-            let limit = numeric::rounded(gripper.force_fraction.as_f64() * 1000.0);
+            let limit = numeric::rounded(gripper.force_fraction * 1000.0);
             self.bus.write(&id, "torque_limit", &[limit])?;
         }
         // Capture and verify raw goals immediately before torque-on, so the

@@ -170,15 +170,6 @@ fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Resul
         Some(6)
     );
     config.validate()?;
-    let error = expect_error(
-        load_arm_config(Some(0.0), &settings, "arm", &root.0),
-        "Accepted a zero gripper force fraction",
-    )?;
-    assert!(
-        error.to_string().contains("Gripper force fraction"),
-        "{error:#}"
-    );
-
     let limits = calibrated_joint_limits(&settings, "arm", &root.0)?;
     assert_eq!(limits.len(), 5);
     for (lower, upper) in limits {

@@ -26,55 +26,6 @@ pub struct MotorCalibration {
     pub range_max: i64,
 }
 
-/// The share of torque a gripper may use, finite and within `(0, 1]`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "f64", into = "f64")]
-pub struct GripperForceFraction(f64);
-
-impl GripperForceFraction {
-    #[must_use]
-    pub fn as_f64(self) -> f64 {
-        self.0
-    }
-}
-
-impl TryFrom<f64> for GripperForceFraction {
-    type Error = String;
-
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        if value.is_finite() && value > 0.0 && value <= 1.0 {
-            Ok(Self(value))
-        } else {
-            Err("Gripper force fraction must be finite and in (0, 1]".to_owned())
-        }
-    }
-}
-
-impl From<GripperForceFraction> for f64 {
-    fn from(force: GripperForceFraction) -> Self {
-        force.0
-    }
-}
-
-#[cfg(feature = "schema")]
-impl schemars::JsonSchema for GripperForceFraction {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "GripperForceFraction".into()
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "number",
-            "exclusiveMinimum": 0.0,
-            "maximum": 1.0,
-        })
-    }
-}
-
 /// Position-loop gains the servo must already hold: P, I, D.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,7 +54,7 @@ pub struct FeetechMotor {
 pub struct FeetechGripper {
     pub motor: FeetechMotor,
     /// Share of the servo's torque the jaw may use, held while gripping.
-    pub force_fraction: GripperForceFraction,
+    pub force_fraction: f64,
 }
 
 /// The SO-101's Feetech bus: where it is and what its servos must look like
@@ -168,10 +119,6 @@ pub fn load_arm_config(
     arm: &str,
     calibration_root: &Path,
 ) -> anyhow::Result<FeetechConfig> {
-    let gripper_force_fraction = gripper_force_fraction
-        .map(GripperForceFraction::try_from)
-        .transpose()
-        .map_err(anyhow::Error::msg)?;
     settings.validate_profile_mapping(
         &settings.ports.keys().cloned().collect::<Vec<_>>(),
         settings.motor_ids.len(),
@@ -249,6 +196,14 @@ impl FeetechConfig {
             self.min_voltage_volts < self.max_voltage_volts,
             "The Feetech voltage range is empty"
         );
+        if let Some(gripper) = &self.gripper {
+            anyhow::ensure!(
+                gripper.force_fraction.is_finite()
+                    && gripper.force_fraction > 0.0
+                    && gripper.force_fraction <= 1.0,
+                "Gripper force fraction must be finite and in (0, 1]"
+            );
+        }
         let mut motor_ids = std::collections::BTreeSet::new();
         for motor_id in self
             .joints

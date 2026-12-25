@@ -6,9 +6,7 @@ use std::f64::consts::PI;
 use anyhow::bail;
 
 use super::{Servos, TORQUE_READ_INTERVAL};
-use crate::config::{
-    FeetechConfig, FeetechGripper, FeetechMotor, Gains, GripperForceFraction, MotorCalibration,
-};
+use crate::config::{FeetechConfig, FeetechGripper, FeetechMotor, Gains, MotorCalibration};
 use crate::driver::{ServoBus, StateBlock};
 use crate::settings::Sign;
 use crate::telemetry::Reconnection;
@@ -33,7 +31,7 @@ fn config() -> FeetechConfig {
         joints: vec![motor(1, Sign::Positive), motor(2, Sign::Negative)],
         gripper: Some(FeetechGripper {
             motor: motor(3, Sign::Positive),
-            force_fraction: GripperForceFraction::try_from(0.5).unwrap(),
+            force_fraction: 0.5,
         }),
         passive_motor_ids: vec![],
         expected_return_delay_time: Some(0),
@@ -309,6 +307,15 @@ fn malformed_motor_configuration_is_refused_before_constructing_servos() {
             config.joints[0].calibration.homing_offset = 2048;
         },
     );
+    for force in [f64::NAN, 1.01, 0.0] {
+        reject_malformed_config(
+            "invalid gripper force",
+            "Gripper force fraction",
+            |config: &mut FeetechConfig| {
+                config.gripper.as_mut().unwrap().force_fraction = force;
+            },
+        );
+    }
 }
 
 #[test]
