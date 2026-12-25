@@ -213,7 +213,7 @@ impl<B: ServoBus> Servos<B> {
         }
         if let Some(expected) = self.config.expected_return_delay_time {
             let delays = self.read_driven("return_delay_time")?;
-            if delays.iter().any(|delay| *delay != expected) {
+            if delays.iter().any(|delay| *delay != i64::from(expected)) {
                 bail!(
                     "Return_Delay_Time is {delays:?}, expected {expected} on every driven motor; \
                      each unit adds 2 us per motor to every read"
@@ -226,7 +226,7 @@ impl<B: ServoBus> Servos<B> {
         for (index, motor) in motors.iter().enumerate() {
             let gains = &motor.expected_gains;
             if [proportional[index], integral[index], derivative[index]]
-                != [gains.p, gains.i, gains.d]
+                != [i64::from(gains.p), i64::from(gains.i), i64::from(gains.d)]
             {
                 bail!(
                     "Motor {} has unexpected position gains {:?}",
@@ -432,7 +432,7 @@ impl<B: ServoBus> Servos<B> {
                 .iter()
                 .zip(&blocks)
                 .map(|(motor, block)| {
-                    f64::from(motor.sign) * numeric::register_value(block.load)
+                    f64::from(motor.sign.as_integer()) * numeric::register_value(block.load)
                         / LOAD_UNITS_PER_PERCENT
                 }),
         );

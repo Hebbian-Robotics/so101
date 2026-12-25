@@ -12,7 +12,7 @@ const VELOCITY_TIME_CONSTANT_SECONDS: f64 = 0.04;
 /// A motor's joint angle for an encoder reading.
 #[must_use]
 pub fn steps_to_radians(steps: i64, motor: &FeetechMotor) -> f64 {
-    encoder_steps_to_radians(steps, motor.sign, motor.offset_radians)
+    encoder_steps_to_radians(steps, motor.sign.as_integer(), motor.offset_radians)
 }
 
 /// The encoder goal for a joint angle, rounding halves away from zero; a half
@@ -20,7 +20,7 @@ pub fn steps_to_radians(steps: i64, motor: &FeetechMotor) -> f64 {
 #[must_use]
 pub fn radians_to_steps(radians: f64, motor: &FeetechMotor) -> i64 {
     numeric::rounded(
-        f64::from(motor.sign)
+        f64::from(motor.sign.as_integer())
             * (radians - motor.offset_radians)
             * numeric::register_value(STS3215_RESOLUTION)
             / TAU

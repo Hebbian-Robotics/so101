@@ -371,7 +371,6 @@ impl<Bus: SetupBus> Session<Bus> {
     }
 
     pub fn remap(&mut self, mapping: MotorIds) -> Result<()> {
-        mapping.validate()?;
         ensure!(
             self.is_full_sweep(),
             "Motor mapping is available during a full sweep"

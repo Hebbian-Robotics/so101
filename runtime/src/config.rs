@@ -6,7 +6,8 @@ use crate::calibration::{LerobotMotorCalibration, load_calibration};
 #[cfg(feature = "local-arm-discovery-and-commissioning")]
 use crate::servo_registers::{self, RETURN_DELAY_TIME};
 #[cfg(feature = "local-arm-discovery-and-commissioning")]
-use crate::settings::{FeetechSettings, Sign};
+use crate::settings::FeetechSettings;
+use crate::settings::Sign;
 #[cfg(feature = "local-arm-discovery-and-commissioning")]
 use crate::setup::So101Joint;
 #[cfg(feature = "local-arm-discovery-and-commissioning")]
@@ -30,9 +31,9 @@ pub struct MotorCalibration {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gains {
-    pub p: i64,
-    pub i: i64,
-    pub d: i64,
+    pub p: u8,
+    pub i: u8,
+    pub d: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,7 +42,7 @@ pub struct Gains {
 pub struct FeetechMotor {
     pub id: u8,
     /// Joint angle = sign * (steps - 2047) * 2 pi / resolution + offset.
-    pub sign: i32,
+    pub sign: Sign,
     pub offset_radians: f64,
     pub calibration: MotorCalibration,
     pub expected_gains: Gains,
@@ -74,7 +75,7 @@ pub struct FeetechConfig {
     /// check. Checked in preflight, never written. Each unit adds 2 us per motor
     /// to every bus read; `LeRobot` sets 0, the factory value is 250.
     #[serde(default)]
-    pub expected_return_delay_time: Option<i64>,
+    pub expected_return_delay_time: Option<u8>,
     pub max_temperature_celsius: f64,
     pub min_voltage_volts: f64,
     pub max_voltage_volts: f64,
@@ -92,7 +93,7 @@ fn feetech_motor(
     let gains = servo_registers::position_gains(joint);
     FeetechMotor {
         id: motor_id,
-        sign: sign.as_integer(),
+        sign,
         offset_radians,
         calibration: MotorCalibration {
             homing_offset: entry.homing_offset,
@@ -100,9 +101,9 @@ fn feetech_motor(
             range_max: entry.range_max,
         },
         expected_gains: Gains {
-            p: i64::from(gains.proportional),
-            i: i64::from(gains.integral),
-            d: i64::from(gains.derivative),
+            p: gains.proportional,
+            i: gains.integral,
+            d: gains.derivative,
         },
     }
 }
@@ -160,7 +161,7 @@ pub fn load_arm_config(
         joints,
         gripper,
         passive_motor_ids: settings.passive_motor_ids.clone(),
-        expected_return_delay_time: Some(i64::from(RETURN_DELAY_TIME)),
+        expected_return_delay_time: Some(RETURN_DELAY_TIME),
         max_temperature_celsius: settings.max_temperature_celsius,
         min_voltage_volts: settings.min_voltage_volts,
         max_voltage_volts: settings.max_voltage_volts,
@@ -173,7 +174,7 @@ impl FeetechConfig {
     /// Validate a native serial arm configuration, including its device path.
     ///
     /// # Errors
-    /// A sign, range or supply interval cannot describe a usable motor mapping.
+    /// A range or supply interval cannot describe a usable motor mapping.
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.port.trim().is_empty(), "The Feetech port is empty");
         self.validate_motor_configuration()
@@ -194,11 +195,6 @@ impl FeetechConfig {
         anyhow::ensure!(
             self.min_voltage_volts < self.max_voltage_volts,
             "The Feetech voltage range is empty"
-        );
-        anyhow::ensure!(
-            self.expected_return_delay_time
-                .is_none_or(|delay| (0..=255).contains(&delay)),
-            "The return delay must fit the servo register"
         );
         if let Some(gripper) = &self.gripper {
             anyhow::ensure!(
@@ -233,22 +229,6 @@ impl FeetechConfig {
                 calibration.range_min,
                 calibration.range_max,
             )?;
-            anyhow::ensure!(
-                [
-                    motor.expected_gains.p,
-                    motor.expected_gains.i,
-                    motor.expected_gains.d
-                ]
-                .into_iter()
-                .all(|gain| u8::try_from(gain).is_ok()),
-                "Motor {} position gains must fit the servo registers",
-                motor.id
-            );
-            anyhow::ensure!(
-                motor.sign == 1 || motor.sign == -1,
-                "Motor {} sign must be 1 or -1",
-                motor.id
-            );
             anyhow::ensure!(
                 motor.offset_radians.is_finite(),
                 "Motor {} offset must be finite",

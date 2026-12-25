@@ -8,9 +8,10 @@ use anyhow::bail;
 use super::{Servos, TORQUE_READ_INTERVAL};
 use crate::config::{FeetechConfig, FeetechGripper, FeetechMotor, Gains, MotorCalibration};
 use crate::driver::{ServoBus, StateBlock};
+use crate::settings::Sign;
 use crate::telemetry::Reconnection;
 
-fn motor(id: u8, sign: i32) -> FeetechMotor {
+fn motor(id: u8, sign: Sign) -> FeetechMotor {
     FeetechMotor {
         id,
         sign,
@@ -27,9 +28,9 @@ fn motor(id: u8, sign: i32) -> FeetechMotor {
 fn config() -> FeetechConfig {
     FeetechConfig {
         port: String::new(),
-        joints: vec![motor(1, 1), motor(2, -1)],
+        joints: vec![motor(1, Sign::Positive), motor(2, Sign::Negative)],
         gripper: Some(FeetechGripper {
-            motor: motor(3, 1),
+            motor: motor(3, Sign::Positive),
             force_fraction: 0.5,
         }),
         passive_motor_ids: vec![],
@@ -288,13 +289,6 @@ fn malformed_motor_configuration_is_refused_before_constructing_servos() {
             config.joints[0].id = 254;
         },
     );
-    reject_malformed_config(
-        "invalid sign",
-        "sign must be 1 or -1",
-        |config: &mut FeetechConfig| {
-            config.joints[0].sign = 0;
-        },
-    );
     let range_cases: [ConfigCase; 2] = [
         ("range above encoder", |config| {
             config.joints[0].calibration.range_max = 4096;
@@ -311,20 +305,6 @@ fn malformed_motor_configuration_is_refused_before_constructing_servos() {
         "homing offset",
         |config: &mut FeetechConfig| {
             config.joints[0].calibration.homing_offset = 2048;
-        },
-    );
-    reject_malformed_config(
-        "oversized gain",
-        "position gains",
-        |config: &mut FeetechConfig| {
-            config.joints[0].expected_gains.p = 256;
-        },
-    );
-    reject_malformed_config(
-        "oversized return delay",
-        "return delay",
-        |config: &mut FeetechConfig| {
-            config.expected_return_delay_time = Some(256);
         },
     );
     for force in [f64::NAN, 1.01, 0.0] {

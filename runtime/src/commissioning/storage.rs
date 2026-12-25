@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::calibration::so_follower_calibration_path;
+use crate::calibration::{CalibrationId, so_follower_calibration_path};
 use crate::discovery::ControllerSerial;
 use crate::servo_registers::{
     self, GRIPPER_MAX_TORQUE_LIMIT, GRIPPER_PROTECTION_CURRENT, MAXIMUM_ACCELERATION,
@@ -71,7 +71,7 @@ impl ArmFiles {
         new_model: ModelVariant,
     ) -> Self {
         let live_calibration =
-            so_follower_calibration_path(calibration_root, &format!("so101_{}", serial.as_str()));
+            so_follower_calibration_path(calibration_root, &CalibrationId::from(&serial));
         Self {
             directory,
             live_calibration,
