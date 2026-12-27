@@ -1,6 +1,11 @@
 name: Build browser assets
 on:
   workflow_call:
+    inputs:
+      check-browser:
+        description: Run the browser checks before uploading the built UI
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -16,13 +21,18 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Check and build the browser app
+        if: inputs.check-browser
         run: |
-          pnpm install --frozen-lockfile
           pnpm lint
           pnpm knip
-          pnpm --dir setup/web test:install
+          pnpm --dir setup/web exec playwright install --with-deps --only-shell chromium
           pnpm --dir setup/web test
+      # Playwright builds the UI as part of starting its preview server.
+      - name: Build the UI for native integration tests
+        if: ${{ !inputs.check-browser }}
+        run: pnpm build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           retention-days: 7

@@ -17,6 +17,15 @@ cargo run --manifest-path setup/native/Cargo.toml --no-default-features -- setup
 
 Omit `--no-default-features` when developing the `so101 update` command.
 
+## CI scope
+
+The RUA adapter and pose policy run in separate Linux jobs. Runtime changes
+also check the adapter. Changes to shared Cargo configuration or workflows
+run both jobs. Native setup tests always use a freshly built UI on Linux,
+macOS and Windows. Browser inputs, workflow changes, manual runs and releases
+also run browser lint, dependency checks and the Chromium tests. Only
+superseded pull-request runs are cancelled.
+
 ## Release the setup CLI
 
 Update the version in `setup/native/Cargo.toml` and its lockfile, then push a
