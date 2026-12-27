@@ -19,7 +19,7 @@ host = [
 
 [dependencies]
 anyhow = "1.0.105"
-hebbian-rua-controller = { git = "https://github.com/Hebbian-Robotics/rua", rev = "46a54354d95e204f2b42a5ce80aa7775a8b695f9", default-features = false }
+hebbian-rua-controller = { git = "https://github.com/Hebbian-Robotics/rua", rev = "779b0731369e2302f5cc065e2266d83eeaafef65", default-features = false }
 hebbian-so101 = { path = "../runtime", default-features = false }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }

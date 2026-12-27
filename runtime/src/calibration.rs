@@ -253,26 +253,3 @@ pub(crate) fn joint_limits(
     let second = encoder_steps_to_radians(maximum, sign.as_integer(), offset_radians);
     (first.min(second), first.max(second))
 }
-
-/// This arm's calibrated encoder endpoints as joint radians, lower then upper.
-///
-/// # Errors
-/// The calibration cannot be read or a range does not fit the encoder.
-pub fn calibrated_joint_limits(
-    settings: &FeetechSettings,
-    arm: &str,
-    calibration_root: &Path,
-) -> anyhow::Result<Vec<(f64, f64)>> {
-    settings.validate_joint_alignment(settings.motor_ids.len())?;
-    let calibration = load_calibration(settings, arm, calibration_root)?;
-    Ok(settings
-        .motor_ids
-        .iter()
-        .zip(&settings.joint_signs)
-        .zip(&settings.joint_offsets_radians)
-        .map(|((motor_id, sign), offset)| {
-            let entry = &calibration[motor_id];
-            joint_limits(entry.range_min, entry.range_max, *sign, *offset)
-        })
-        .collect())
-}
