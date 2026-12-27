@@ -31,10 +31,11 @@ superseded pull-request runs are cancelled.
 
 ## Release the setup CLI
 
-Update the version in `setup/native/Cargo.toml` and its lockfile, then push a
-matching version tag. The release workflow builds archives for Linux, macOS and
-Windows with the bundled UI. A manual workflow run retains archives without
-publishing. Reruns preserve existing release assets.
+Update the version in `setup/native/Cargo.toml` and its lockfile. Update the
+Rust and TypeScript install examples in `README.md` to use the same tag.
+Push the matching tag after merging. The release workflow builds archives for
+Linux, macOS and Windows with the bundled UI. A manual workflow run retains
+archives without publishing. Reruns preserve existing release assets.
 
 ## Code Quality
 

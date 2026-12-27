@@ -40,7 +40,9 @@ resting pose with the gripper closed, then start recording and gently sweep
 each joint through its safe travel, including wrist roll and gripper opening.
 The tool flags unusually short sweeps so you can continue recording any missed
 joint. Never force a joint to satisfy the check. Review and adjust the live
-model before saving. The home pose is an estimate,
+model before saving. Under **Adjust model**, choose 1°, 5°, 10°, 45° or 90°
+per click. If an adjustment is interrupted, wait for the current readings
+and check the model before trying again. The home pose is an estimate,
 so compare multiple positions.
 
 If one joint needs a fresh calibration, open the arm’s saved setup and choose
