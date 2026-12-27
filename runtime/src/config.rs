@@ -171,6 +171,19 @@ pub fn load_arm_config(
 }
 
 impl FeetechConfig {
+    pub(crate) fn driven_motors(&self) -> impl Iterator<Item = &FeetechMotor> {
+        self.joints
+            .iter()
+            .chain(self.gripper.iter().map(|gripper| &gripper.motor))
+    }
+
+    /// Bus order is the arm, optional gripper, then passive motors.
+    pub fn motor_ids(&self) -> impl Iterator<Item = u8> {
+        self.driven_motors()
+            .map(|motor| motor.id)
+            .chain(self.passive_motor_ids.iter().copied())
+    }
+
     /// Joint limits in radians from this exact motor calibration, excluding the gripper.
     #[must_use]
     pub fn joint_limits(&self) -> Vec<(f64, f64)> {
@@ -225,23 +238,13 @@ impl FeetechConfig {
             );
         }
         let mut motor_ids = std::collections::BTreeSet::new();
-        for motor_id in self
-            .joints
-            .iter()
-            .map(|motor| motor.id)
-            .chain(self.gripper.iter().map(|gripper| gripper.motor.id))
-            .chain(self.passive_motor_ids.iter().copied())
-        {
+        for motor_id in self.motor_ids() {
             anyhow::ensure!(
                 motor_id < 254 && motor_ids.insert(motor_id),
                 "Motor ID {motor_id} is reserved or repeated"
             );
         }
-        for motor in self
-            .joints
-            .iter()
-            .chain(self.gripper.iter().map(|gripper| &gripper.motor))
-        {
+        for motor in self.driven_motors() {
             let calibration = &motor.calibration;
             validate_encoder_calibration(
                 motor.id,

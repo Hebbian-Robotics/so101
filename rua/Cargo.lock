@@ -480,7 +480,7 @@ dependencies = [
 [[package]]
 name = "hebbian-robot-geometry"
 version = "0.1.0"
-source = "git+https://github.com/Hebbian-Robotics/rua?rev=46a54354d95e204f2b42a5ce80aa7775a8b695f9#46a54354d95e204f2b42a5ce80aa7775a8b695f9"
+source = "git+https://github.com/Hebbian-Robotics/rua?rev=779b0731369e2302f5cc065e2266d83eeaafef65#779b0731369e2302f5cc065e2266d83eeaafef65"
 dependencies = [
  "anyhow",
  "hebbian-rua-contracts",
@@ -493,7 +493,7 @@ dependencies = [
 [[package]]
 name = "hebbian-rua-contracts"
 version = "0.3.1"
-source = "git+https://github.com/Hebbian-Robotics/rua?rev=46a54354d95e204f2b42a5ce80aa7775a8b695f9#46a54354d95e204f2b42a5ce80aa7775a8b695f9"
+source = "git+https://github.com/Hebbian-Robotics/rua?rev=779b0731369e2302f5cc065e2266d83eeaafef65#779b0731369e2302f5cc065e2266d83eeaafef65"
 dependencies = [
  "schemars",
  "serde",
@@ -504,22 +504,21 @@ dependencies = [
 [[package]]
 name = "hebbian-rua-controller"
 version = "0.3.1"
-source = "git+https://github.com/Hebbian-Robotics/rua?rev=46a54354d95e204f2b42a5ce80aa7775a8b695f9#46a54354d95e204f2b42a5ce80aa7775a8b695f9"
+source = "git+https://github.com/Hebbian-Robotics/rua?rev=779b0731369e2302f5cc065e2266d83eeaafef65#779b0731369e2302f5cc065e2266d83eeaafef65"
 dependencies = [
  "anyhow",
  "hdrhistogram",
  "hebbian-robot-geometry",
  "hebbian-rua-contracts",
+ "hebbian-so101-policy",
  "libc",
  "nalgebra",
  "nix 0.32.0",
- "ort",
  "portable-atomic",
  "rsruckig",
  "schemars",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tokio",
  "tracing",
@@ -553,6 +552,18 @@ dependencies = [
  "serialport",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "hebbian-so101-policy"
+version = "0.1.0"
+source = "git+https://github.com/Hebbian-Robotics/so101?rev=c5a4254a3ccbe48aa20b31e7338fb93f604501c8#c5a4254a3ccbe48aa20b31e7338fb93f604501c8"
+dependencies = [
+ "anyhow",
+ "nalgebra",
+ "ort",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

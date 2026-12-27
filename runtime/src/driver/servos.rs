@@ -67,9 +67,7 @@ impl Servos<SerialBus> {
     /// The configuration is invalid or the port cannot be opened.
     pub fn open(config: FeetechConfig) -> anyhow::Result<Self> {
         let config = ValidatedFeetechConfig::try_from(config)?;
-        let mut ids: Vec<u8> = config.joints.iter().map(|motor| motor.id).collect();
-        ids.extend(config.gripper.iter().map(|gripper| gripper.motor.id));
-        ids.extend(&config.passive_motor_ids);
+        let ids: Vec<_> = config.motor_ids().collect();
         let bus = SerialBus::open(&config.port, &ids)?;
         Self::from_validated(bus, config)
     }
@@ -90,11 +88,9 @@ impl<B: ServoBus> Servos<B> {
             .find(|(name, _)| *name == "position")
             .map(|(_, value)| i64::from(*value))
             .context("The STS3215 definition has no position mode")?;
-        let arm_ids: Vec<u8> = config.joints.iter().map(|motor| motor.id).collect();
-        let mut driven_ids = arm_ids.clone();
-        driven_ids.extend(config.gripper.iter().map(|gripper| gripper.motor.id));
-        let mut all_ids = driven_ids.clone();
-        all_ids.extend(&config.passive_motor_ids);
+        let all_ids: Vec<_> = config.motor_ids().collect();
+        let arm_ids = all_ids[..config.joints.len()].to_vec();
+        let driven_ids = all_ids[..all_ids.len() - config.passive_motor_ids.len()].to_vec();
         Ok(Self {
             bus,
             config,
@@ -110,14 +106,6 @@ impl<B: ServoBus> Servos<B> {
             started: Instant::now(),
             torque_monitoring: TorqueMonitoring::Inactive,
         })
-    }
-
-    /// The arm's motors, then the gripper's.
-    fn driven_motors(&self) -> impl Iterator<Item = &FeetechMotor> {
-        self.config
-            .joints
-            .iter()
-            .chain(self.config.gripper.iter().map(|gripper| &gripper.motor))
     }
 
     #[must_use]
@@ -184,7 +172,7 @@ impl<B: ServoBus> Servos<B> {
     }
 
     fn check_motor_profile(&mut self) -> anyhow::Result<()> {
-        let motors: Vec<FeetechMotor> = self.driven_motors().cloned().collect();
+        let motors: Vec<FeetechMotor> = self.config.driven_motors().cloned().collect();
         let expected_calibration = [
             (
                 "homing_offset",
@@ -468,7 +456,11 @@ impl<B: ServoBus> Servos<B> {
         let initial_positions = self.read_driven("present_position")?;
         self.check_motor_configuration()?;
         let measured = self.read_driven("present_position")?;
-        for ((motor, before), after) in self.driven_motors().zip(&initial_positions).zip(&measured)
+        for ((motor, before), after) in self
+            .config
+            .driven_motors()
+            .zip(&initial_positions)
+            .zip(&measured)
         {
             ensure!(
                 (steps_to_radians(*before, motor) - steps_to_radians(*after, motor)).abs()
@@ -497,7 +489,12 @@ impl<B: ServoBus> Servos<B> {
             "Recovery hold goals were not accepted"
         );
         let before_enable = self.read_driven("present_position")?;
-        for ((motor, goal), position) in self.driven_motors().zip(&measured).zip(&before_enable) {
+        for ((motor, goal), position) in self
+            .config
+            .driven_motors()
+            .zip(&measured)
+            .zip(&before_enable)
+        {
             ensure!(
                 (steps_to_radians(*goal, motor) - steps_to_radians(*position, motor)).abs()
                     <= drift_limit_radians,
@@ -580,6 +577,7 @@ impl<B: ServoBus> Servos<B> {
         );
         let confirmed_positions = self.read_driven("present_position")?;
         for ((motor, goal), position) in self
+            .config
             .driven_motors()
             .zip(&measured)
             .zip(&confirmed_positions)
