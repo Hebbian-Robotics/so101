@@ -25,6 +25,7 @@ jobs:
       pull-requests: read
     outputs:
       runtime: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.runtime == 'true' }}
+      rua: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rua == 'true' }}
       native: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.native == 'true' }}
       docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.docs == 'true' }}
     steps:
@@ -44,6 +45,8 @@ jobs:
               - 'models/soft-gripper-camera/servo_response.toml'
               - '.cargo/**'
               - '.github/workflows/**'
+            rua:
+              - 'rua/**'
             native:
               - 'setup/native/**'
               - 'setup/web/**'
@@ -122,6 +125,30 @@ jobs:
         run: |
           cargo clippy --manifest-path runtime/Cargo.toml --locked --all-targets --no-default-features --features schema -- -D warnings
           cargo test --manifest-path runtime/Cargo.toml --locked --no-default-features --features schema
+  rua:
+    needs: changes
+    if: needs.changes.outputs.rua == 'true' || needs.changes.outputs.runtime == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rua
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux linker
+        run: command -v mold || (sudo apt-get update && sudo apt-get install -y mold)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rua -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check embedded and host adapter builds
+        run: |
+          cargo fmt --check
+          cargo check --locked --no-default-features
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked --all-features
   browser-assets:
     needs: changes
     if: needs.changes.outputs.native == 'true'
@@ -172,12 +199,12 @@ jobs:
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           output: ${{ runner.temp }}/documentation-links.md
-          args: --offline README.md CONTRIBUTING.md runtime/README.md setup/README.md setup/COORDINATES.md
+          args: --offline README.md CONTRIBUTING.md runtime/README.md rua/README.md setup/README.md setup/COORDINATES.md
 
   ci-gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [changes, runtime, browser-assets, native-setup, docs]
+    needs: [changes, runtime, rua, browser-assets, native-setup, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
