@@ -2,6 +2,10 @@ name: Build browser assets
 on:
   workflow_call:
     inputs:
+      use-jog:
+        description: Use Jog for a trusted Linux build
+        type: boolean
+        default: false
       check-browser:
         description: Run the browser checks before uploading the built UI
         type: boolean
@@ -10,7 +14,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.use-jog && 'jog-4vcpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

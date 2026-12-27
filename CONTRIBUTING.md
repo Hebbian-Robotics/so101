@@ -19,6 +19,9 @@ Omit `--no-default-features` when developing the `so101 update` command.
 
 ## CI scope
 
+Jog runs trusted Linux x64 checks and builds. GitHub hosts fork checks,
+macOS and Windows builds, and the job that publishes release assets.
+
 The RUA adapter and pose policy run in separate Linux jobs. Runtime changes
 also check the adapter. Changes to shared Cargo configuration or workflows
 run both jobs. Native setup tests always use a freshly built UI on Linux,

@@ -19,11 +19,21 @@ concurrency:
   cancel-in-progress: true
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    # Jog accepts trusted same-repository pull requests, pushes and manual runs.
+    runs-on: &light_runner >-
+      ${{ !github.event.repository.fork &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id &&
+            (github.actor == 'dependabot[bot]' ||
+             (!endsWith(github.actor, '[bot]') &&
+              contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))))
+          && 'jog' || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
     outputs:
+      light_runner: *light_runner
       runtime: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.runtime == 'true' }}
       rua: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.rua == 'true' }}
       policy: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.policy == 'true' }}
@@ -81,7 +91,7 @@ jobs:
           - ubuntu-latest
           - ${{ inputs.apple_silicon && 'macos-latest' || 'macos-15-intel' }}
           - windows-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: &native_runner ${{ matrix.os == 'ubuntu-latest' && needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,7 +130,7 @@ jobs:
   rua:
     needs: changes
     if: needs.changes.outputs.rua == 'true' || needs.changes.outputs.runtime == 'true'
-    runs-on: ubuntu-latest
+    runs-on: &build_runner ${{ needs.changes.outputs.light_runner == 'jog' && 'jog-4vcpu' || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -149,7 +159,7 @@ jobs:
   policy:
     needs: changes
     if: needs.changes.outputs.policy == 'true'
-    runs-on: ubuntu-latest
+    runs-on: *build_runner
     timeout-minutes: 15
     defaults:
       run:
@@ -174,6 +184,7 @@ jobs:
     if: needs.changes.outputs.native == 'true'
     uses: ./.github/workflows/browser-assets.yml
     with:
+      use-jog: ${{ needs.changes.outputs.light_runner == 'jog' }}
       check-browser: ${{ needs.changes.outputs.browser == 'true' }}
   native-setup:
     needs: [changes, browser-assets]
@@ -185,7 +196,7 @@ jobs:
           - ubuntu-latest
           - ${{ inputs.apple_silicon && 'macos-latest' || 'macos-15-intel' }}
           - windows-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: *native_runner
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -212,7 +223,7 @@ jobs:
   docs:
     needs: changes
     if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
+    runs-on: *light_runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,7 +238,7 @@ jobs:
     name: CI gate
     if: ${{ always() }}
     needs: [changes, runtime, rua, policy, browser-assets, native-setup, docs]
-    runs-on: ubuntu-latest
+    runs-on: *light_runner
     timeout-minutes: 5
     steps:
       - name: Require successful CI

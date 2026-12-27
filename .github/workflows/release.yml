@@ -11,13 +11,15 @@ concurrency:
 jobs:
   browser-assets:
     uses: ./.github/workflows/browser-assets.yml
+    with:
+      use-jog: ${{ !github.event.repository.fork }}
   binaries:
     needs: browser-assets
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ !github.event.repository.fork && matrix.os == 'ubuntu-24.04' && 'jog-4vcpu' || matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
