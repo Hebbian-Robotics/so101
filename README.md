@@ -44,7 +44,7 @@ backups and calibration details.
 In an existing Rust project, add the driver from this release:
 
 ```sh
-cargo add hebbian-so101 --git https://github.com/Hebbian-Robotics/so101 --tag v0.1.5
+cargo add hebbian-so101 --git https://github.com/Hebbian-Robotics/so101 --tag v0.1.10
 ```
 
 Use `Servos` to open the configured bus, run preflight and read joint angles and
@@ -60,7 +60,7 @@ is optional when using the driver.
 In an existing React/Three.js project:
 
 ```sh
-pnpm add '@hebbian/so101-model@github:Hebbian-Robotics/so101#v0.1.5'
+pnpm add '@hebbian/so101-model@github:Hebbian-Robotics/so101#v0.1.10'
 ```
 
 Import helpers from `@hebbian/so101-model/robot-model`. For example,
