@@ -243,6 +243,17 @@ pub(crate) fn encoder_steps_to_radians(steps: i64, sign: i32, offset_radians: f6
         + offset_radians
 }
 
+pub(crate) fn joint_limits(
+    minimum: i64,
+    maximum: i64,
+    sign: crate::settings::Sign,
+    offset_radians: f64,
+) -> (f64, f64) {
+    let first = encoder_steps_to_radians(minimum, sign.as_integer(), offset_radians);
+    let second = encoder_steps_to_radians(maximum, sign.as_integer(), offset_radians);
+    (first.min(second), first.max(second))
+}
+
 /// This arm's calibrated encoder endpoints as joint radians, lower then upper.
 ///
 /// # Errors
@@ -261,9 +272,7 @@ pub fn calibrated_joint_limits(
         .zip(&settings.joint_offsets_radians)
         .map(|((motor_id, sign), offset)| {
             let entry = &calibration[motor_id];
-            let first = encoder_steps_to_radians(entry.range_min, sign.as_integer(), *offset);
-            let second = encoder_steps_to_radians(entry.range_max, sign.as_integer(), *offset);
-            (first.min(second), first.max(second))
+            joint_limits(entry.range_min, entry.range_max, *sign, *offset)
         })
         .collect())
 }

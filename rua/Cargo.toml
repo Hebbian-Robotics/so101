@@ -11,6 +11,8 @@ publish = false
 [features]
 default = []
 host = [
+    "dep:tempfile",
+    "dep:toml",
     "hebbian-rua-controller/host",
     "hebbian-so101/local-arm-discovery-and-commissioning",
 ]
@@ -21,10 +23,11 @@ hebbian-rua-controller = { git = "https://github.com/Hebbian-Robotics/rua", rev 
 hebbian-so101 = { path = "../runtime", default-features = false }
 serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip"] }
+tempfile = { version = "3", optional = true }
+toml = { version = "1.2", optional = true }
 
 [dev-dependencies]
 serialport = { version = "4.10.1", default-features = false }
-tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"

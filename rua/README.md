@@ -8,8 +8,10 @@ without hardware. RUA stages the profiles beside the model in
 
 The [plant](src/plant.rs) connects RUA's controller to the [SO-101 runtime](../runtime).
 Embedded builds supply a UART transport. The `host` feature adds the
-[hardware driver](src/driver.rs) for serial discovery, calibration and supervised
-control. The runtime and setup CLI can be built independently.
+[hardware driver](src/driver.rs), [USB selection](src/selection.rs) and
+[registered arm settings](src/registration.rs). The [pose policy](../policy)
+validates the ONNX model and predicts joint positions. RUA enforces tracking
+and motion limits. The runtime and setup CLI build independently.
 
 For another robot, see RUA's [driver example](https://github.com/Hebbian-Robotics/rua/blob/main/server/examples/rotary_driver.rs)
 and [robot catalog](https://github.com/Hebbian-Robotics/rua/blob/main/robots/README.md).

@@ -2,6 +2,12 @@ pub mod config;
 #[cfg(feature = "host")]
 pub mod driver;
 mod plant;
+#[cfg(feature = "host")]
+pub mod registration;
+#[cfg(feature = "host")]
+pub mod replay;
+#[cfg(feature = "host")]
+pub mod selection;
 
 pub use config::FEETECH_BACKEND_NAME;
 pub use hebbian_so101::driver::SerialTransport;

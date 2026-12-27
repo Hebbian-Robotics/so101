@@ -1,0 +1,27 @@
+[package]
+name = "hebbian-so101-policy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+authors = ["Hebbian Robotics"]
+license = "MIT"
+description = "SO-101 pose policy model, metadata checks and ONNX inference."
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+nalgebra = "0.35.0"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "api-31"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
