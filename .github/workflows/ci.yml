@@ -143,6 +143,11 @@ jobs:
         with:
           workspaces: rua -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Keep host dependencies out of the embedded driver
+        shell: bash
+        run: |
+          cargo tree --locked --no-default-features --edges normal --prefix none |
+            awk '/^(ort|tokio|serialport) / { print; failed=1 } END { exit failed }'
       - name: Check embedded and host adapter builds
         run: |
           cargo fmt --check
