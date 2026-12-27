@@ -179,12 +179,22 @@ mod tests {
     }
 
     #[test]
-    fn assigning_a_serial_port_preserves_the_calibrated_bus() -> anyhow::Result<()> {
+    fn a_local_port_is_preserved_but_an_assignment_requires_a_serial() -> anyhow::Result<()> {
+        use hebbian_rua_controller::hardware::profile::{DeviceSource, HardwareProfile};
+
         let config = feetech_config_json();
         let mut input = ControllerConfig::parse(&config.to_string())?.into_input();
+        let bind = crate::So101Profile::BIND_DEVICE.context("Missing USB binder")?;
         let mut expected = crate::config::settings(&input)?;
-        expected.port = "assigned-port".into();
-        crate::config::resolve_port(&mut input, |_| Ok("assigned-port".into()))?;
+        assert_eq!(bind(&mut expected, DeviceSource::Configured)?, None);
+        assert_eq!(expected.port, "unused");
+        let unassigned = DeviceSource::Assigned {
+            serial: None,
+            shutdown: None,
+        };
+        assert!(bind(&mut expected, unassigned).is_err());
+        expected.port = "usb-serial:ARM_A".into();
+        crate::selection::assign_usb(&mut input, "ARM_A")?;
         let loaded = ControllerConfig::parse(&serde_json::to_string(&input)?)?;
         assert_eq!(
             serde_json::to_value(hardware_bus(&loaded)?)?,

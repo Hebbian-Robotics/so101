@@ -164,13 +164,7 @@ where
         + 'static,
 {
     let settings = uart_settings(config)?;
-    let ids: Vec<u8> = settings
-        .joints
-        .iter()
-        .map(|motor| motor.id)
-        .chain(settings.gripper.iter().map(|gripper| gripper.motor.id))
-        .chain(settings.passive_motor_ids.iter().copied())
-        .collect();
+    let ids: Vec<_> = settings.motor_ids().collect();
     let bus = FeetechBus::open_with_transport("Feetech UART", &ids, open_transport)?;
     Servos::new(bus, settings).map(ServoPlant::new)
 }

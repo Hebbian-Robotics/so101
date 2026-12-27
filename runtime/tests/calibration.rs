@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use hebbian_so101::calibration::{CalibrationId, calibrated_joint_limits};
+use hebbian_so101::calibration::CalibrationId;
 use hebbian_so101::config::load_arm_config;
 use hebbian_so101::registry::{CalibrationInstallation, install_calibration};
 use hebbian_so101::settings::{FeetechSettings, Sign};
@@ -147,7 +147,7 @@ fn calibration_ids_reject_paths_at_the_input_boundary() -> Result<()> {
 }
 
 #[test]
-fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Result<()> {
+fn calibrated_motor_order_and_direction_determine_the_joint_limits() -> Result<()> {
     let root = Files::new()?;
     let settings = settings()?;
     write_calibration(&root.0, "so101_arm", &calibration_entries())?;
@@ -170,9 +170,13 @@ fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Resul
         Some(6)
     );
     config.validate()?;
-    let limits = calibrated_joint_limits(&settings, "arm", &root.0)?;
-    assert_eq!(config.joint_limits(), limits);
+    let limits = config.joint_limits();
     assert_eq!(limits.len(), 5);
+    let [(pan_min, pan_max), (lift_min, lift_max), ..] = limits.as_slice() else {
+        anyhow::bail!("Missing shoulder limits");
+    };
+    assert!((pan_min + lift_max).abs() < 1e-10);
+    assert!((pan_max + lift_min).abs() < 1e-10);
     for (lower, upper) in limits {
         assert!(lower < upper, "reversed calibrated joint limits");
     }
