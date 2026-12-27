@@ -9,6 +9,7 @@ tool on its own. No RUA installation is required.
 - Rust hardware driver: servo I/O, joint feedback, preflight, torque control and recovery.
 - Rust setup CLI with terminal commands, a bundled browser UI, and a read-only 3D model.
 - TypeScript model-rendering helpers for React/Three.js viewers.
+- Optional [RUA adapter and robot profiles](rua/README.md).
 
 ## Calibrate an arm
 
