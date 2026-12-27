@@ -16,7 +16,9 @@ fn hardware_bus(config: &ControllerConfig) -> anyhow::Result<FeetechConfig> {
         config.guard.is_some(),
         "A Feetech arm needs the guard configured"
     );
-    crate::config::feetech_settings(config)
+    let bus = crate::config::feetech_settings(config)?;
+    bus.validate()?;
+    Ok(bus)
 }
 
 fn open_servos(config: &ControllerConfig) -> anyhow::Result<Servos<SerialBus>> {
@@ -150,15 +152,6 @@ mod tests {
 
     const TEST_CONFIG: &str = include_str!("../tests/minimal_controller.json");
 
-    fn assert_hardware_config(config: &serde_json::Value, expected_valid: bool, case: &str) {
-        let config = ControllerConfig::parse(&config.to_string()).unwrap();
-        assert_eq!(
-            HardwarePlant::validate(&config).is_ok(),
-            expected_valid,
-            "{case}"
-        );
-    }
-
     fn feetech_config_json() -> serde_json::Value {
         let motor = |id: u8, sign: i32| {
             serde_json::json!({
@@ -201,8 +194,14 @@ mod tests {
     }
 
     #[test]
-    fn a_feetech_configuration_with_its_guard_and_checks_is_accepted() {
-        assert_hardware_config(&feetech_config_json(), true, "valid settings");
+    fn only_native_serial_requires_a_device_path() -> anyhow::Result<()> {
+        let mut config = feetech_config_json();
+        HardwarePlant::validate(&ControllerConfig::parse(&config.to_string())?)?;
+        config["backend"]["settings"]["port"] = "".into();
+        let controller = ControllerConfig::parse(&config.to_string())?;
+        crate::config::uart_settings(&controller)?;
+        assert!(HardwarePlant::validate(&controller).is_err());
+        Ok(())
     }
 
     #[test]
@@ -210,7 +209,8 @@ mod tests {
         for missing in ["guard", "enable_checks"] {
             let mut config = feetech_config_json();
             config[missing] = serde_json::Value::Null;
-            assert_hardware_config(&config, false, missing);
+            let controller = ControllerConfig::parse(&config.to_string()).unwrap();
+            assert!(HardwarePlant::validate(&controller).is_err(), "{missing}");
         }
     }
 
@@ -234,7 +234,9 @@ mod tests {
             ("range", bad_range),
             ("voltage", bad_voltage),
         ] {
-            assert_hardware_config(&config, false, name);
+            let controller = ControllerConfig::parse(&config.to_string()).unwrap();
+            assert!(HardwarePlant::validate(&controller).is_err(), "{name}");
+            assert!(crate::config::uart_settings(&controller).is_err(), "{name}");
         }
     }
 

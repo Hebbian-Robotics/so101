@@ -1,4 +1,4 @@
-use crate::config::feetech_settings;
+use crate::config::uart_settings;
 use hebbian_rua_controller::config::ControllerConfig;
 use hebbian_rua_controller::plant::{
     CommunicationFailure, EnvironmentConfirmation, Feedback, Plant, PlantWritePermit, Reconnection,
@@ -163,7 +163,7 @@ where
         + Sync
         + 'static,
 {
-    let settings = feetech_settings(config)?;
+    let settings = uart_settings(config)?;
     let ids: Vec<u8> = settings
         .joints
         .iter()

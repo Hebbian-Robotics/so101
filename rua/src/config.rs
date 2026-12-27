@@ -61,6 +61,11 @@ pub(super) fn feetech_settings(config: &ControllerConfig) -> anyhow::Result<Feet
         bus.joints.len() == config.joint_count,
         "The Feetech bus needs one motor per joint"
     );
-    bus.validate()?;
+    Ok(bus)
+}
+
+pub(super) fn uart_settings(config: &ControllerConfig) -> anyhow::Result<FeetechConfig> {
+    let bus = feetech_settings(config)?;
+    bus.validate_motor_configuration()?;
     Ok(bus)
 }

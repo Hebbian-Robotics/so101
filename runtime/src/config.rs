@@ -180,7 +180,11 @@ impl FeetechConfig {
         self.validate_motor_configuration()
     }
 
-    fn validate_motor_configuration(&self) -> anyhow::Result<()> {
+    /// Validate a supplied bus before opening its transport, without an OS device path.
+    ///
+    /// # Errors
+    /// The motor mapping, calibration, or operating limits are invalid.
+    pub fn validate_motor_configuration(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.joints.is_empty(), "The arm has no joint motors");
         anyhow::ensure!(
             [
