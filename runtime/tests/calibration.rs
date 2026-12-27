@@ -171,6 +171,7 @@ fn runtime_config_and_joint_limits_round_trip_the_calibration_mapping() -> Resul
     );
     config.validate()?;
     let limits = calibrated_joint_limits(&settings, "arm", &root.0)?;
+    assert_eq!(config.joint_limits(), limits);
     assert_eq!(limits.len(), 5);
     for (lower, upper) in limits {
         assert!(lower < upper, "reversed calibrated joint limits");

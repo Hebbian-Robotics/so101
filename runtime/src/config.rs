@@ -171,6 +171,22 @@ pub fn load_arm_config(
 }
 
 impl FeetechConfig {
+    /// Joint limits in radians from this exact motor calibration, excluding the gripper.
+    #[must_use]
+    pub fn joint_limits(&self) -> Vec<(f64, f64)> {
+        self.joints
+            .iter()
+            .map(|motor| {
+                crate::calibration::joint_limits(
+                    motor.calibration.range_min,
+                    motor.calibration.range_max,
+                    motor.sign,
+                    motor.offset_radians,
+                )
+            })
+            .collect()
+    }
+
     /// Validate a native serial arm configuration, including its device path.
     ///
     /// # Errors

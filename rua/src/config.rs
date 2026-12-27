@@ -17,19 +17,28 @@ pub fn settings(input: &ControllerConfigInput) -> anyhow::Result<FeetechConfig> 
 }
 
 #[cfg(feature = "host")]
+pub struct CalibratedBackend {
+    pub backend: BackendConfig,
+    pub joint_limits: Vec<(f64, f64)>,
+}
+
+#[cfg(feature = "host")]
 pub fn calibrated_backend(
     gripper_force_fraction: Option<f64>,
     settings: &hebbian_so101::settings::FeetechSettings,
     arm: &str,
     calibration_root: &std::path::Path,
-) -> anyhow::Result<BackendConfig> {
+) -> anyhow::Result<CalibratedBackend> {
     let bus = hebbian_so101::config::load_arm_config(
         gripper_force_fraction,
         settings,
         arm,
         calibration_root,
     )?;
-    backend_config(bus)
+    Ok(CalibratedBackend {
+        joint_limits: bus.joint_limits(),
+        backend: backend_config(bus)?,
+    })
 }
 
 #[cfg(feature = "host")]

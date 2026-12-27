@@ -47,6 +47,7 @@ jobs:
               - '.github/workflows/**'
             rua:
               - 'rua/**'
+              - 'policy/**'
             native:
               - 'setup/native/**'
               - 'setup/web/**'
@@ -141,19 +142,24 @@ jobs:
         run: command -v mold || (sudo apt-get update && sudo apt-get install -y mold)
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: rua -> target
+          workspaces: |
+            rua -> target
+            policy -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Keep host dependencies out of the embedded driver
         shell: bash
         run: |
           cargo tree --locked --no-default-features --edges normal --prefix none |
             awk '/^(ort|tokio|serialport) / { print; failed=1 } END { exit failed }'
-      - name: Check embedded and host adapter builds
+      - name: Check embedded driver, host adapter and pose policy
         run: |
-          cargo fmt --check
           cargo check --locked --no-default-features
-          cargo clippy --locked --all-targets --all-features -- -D warnings
-          cargo test --locked --all-features
+          for component in rua policy; do
+            manifest="../$component/Cargo.toml"
+            cargo fmt --manifest-path "$manifest" --check
+            cargo clippy --manifest-path "$manifest" --locked --all-targets --all-features -- -D warnings
+            cargo test --manifest-path "$manifest" --locked --all-features
+          done
   browser-assets:
     needs: changes
     if: needs.changes.outputs.native == 'true'
