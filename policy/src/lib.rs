@@ -16,9 +16,8 @@ pub const JOINT_NAMES: [&str; 5] = [
     "wrist_roll",
 ];
 pub const JOINT_COUNT: usize = JOINT_NAMES.len();
-const FRAME_SIZE: usize = 3 * JOINT_COUNT;
+type ObservationFrame = [[f64; JOINT_COUNT]; 3];
 const HISTORY_FRAMES: usize = 10;
-const HISTORY_SIZE: usize = FRAME_SIZE * HISTORY_FRAMES;
 const GOAL_SIZE: usize = 21;
 
 /// The controller must check and apply the same limits used during training.
@@ -185,7 +184,7 @@ pub struct Model {
     action_mapping: ActionMapping,
     observation_joint_offset: [f64; JOINT_COUNT],
     previous_action: [f64; JOINT_COUNT],
-    history: Option<Vec<f64>>,
+    history: Option<[ObservationFrame; HISTORY_FRAMES]>,
     inference_seconds: f64,
 }
 
@@ -320,12 +319,12 @@ impl Model {
         let relative_positions =
             std::array::from_fn(|joint| positions[joint] - self.observation_joint_offset[joint]);
         let frame = [relative_positions, *velocities, self.previous_action];
-        let frame = frame.as_flattened();
-        let history = match self.history.take() {
-            None => frame.repeat(HISTORY_FRAMES),
+        // Commit the frame and action together only when inference succeeds.
+        let history = match self.history {
+            None => [frame; HISTORY_FRAMES],
             Some(mut history) => {
-                history.drain(..FRAME_SIZE);
-                history.extend_from_slice(frame);
+                history.rotate_left(1);
+                history[HISTORY_FRAMES - 1] = frame;
                 history
             }
         };
@@ -349,9 +348,7 @@ impl Model {
                 *columns = [matrix[(row, 0)], matrix[(row, 1)]];
             }
         }
-        debug_assert_eq!(history.len(), HISTORY_SIZE);
-
-        let action = self.run_network(&goal, &history)?;
+        let action = self.run_network(&goal, history.as_flattened().as_flattened())?;
         self.history = Some(history);
         self.previous_action = action;
         Ok(Prediction {
@@ -375,7 +372,10 @@ impl Model {
             .run(ort::inputs!["goal" => goal, "history" => history]);
         self.inference_seconds = began.elapsed().as_secs_f64();
         let outputs = inference?;
-        let (_, values) = outputs["action"].try_extract_tensor::<f32>()?;
+        let (_, values) = outputs
+            .get("action")
+            .context("The policy has no action output")?
+            .try_extract_tensor::<f32>()?;
         ensure!(
             values.len() == JOINT_COUNT,
             "The policy returned {} values",
